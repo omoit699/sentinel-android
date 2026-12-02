@@ -15,8 +15,17 @@ android {
         versionName = "0.1.0"
     }
 
+    signingConfigs {
+        create("release") {
+            storeFile = file(System.getenv("SENTINEL_KEYSTORE_PATH") ?: "${rootDir}/sentinel-release.jks")
+            storePassword = System.getenv("SENTINEL_STORE_PASSWORD")
+            keyAlias = System.getenv("SENTINEL_KEY_ALIAS") ?: "sentinel"
+            keyPassword = System.getenv("SENTINEL_KEY_PASSWORD")
+        }
+    }
     buildTypes {
         release {
+            signingConfig = signingConfigs.getByName("release")
             isMinifyEnabled = false
             proguardFiles(getDefaultProguardFile("proguard-android-optimize.txt"), "proguard-rules.pro")
         }
