@@ -15,7 +15,10 @@ jobs:
       # ubuntu-latest ships the Android SDK preinstalled; the deprecated
       # android-actions/setup-android action fails on sdkmanager 'tools'.
       - name: Install SDK
-        run: sdkmanager "platforms;android-34" "build-tools;34.0.0"
+        run: |
+          SDKM=$(ls -d $ANDROID_HOME/cmdline-tools/*/bin/sdkmanager $ANDROID_HOME/tools/bin/sdkmanager 2>/dev/null | head -1)
+          yes | "$SDKM" --licenses >/dev/null 2>&1 || true
+          "$SDKM" "platforms;android-34" "build-tools;34.0.0"
       - name: Decode keystore
         env:
           SENTINEL_KEYSTORE_B64: ${{ secrets.SENTINEL_KEYSTORE_B64 }}
