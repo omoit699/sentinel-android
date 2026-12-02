@@ -1,0 +1,104 @@
+package app.sentinel.security
+
+import android.app.Activity
+import android.content.Intent
+import android.net.VpnService
+import android.os.Build
+import android.os.Bundle
+import android.widget.Button
+import android.widget.EditText
+import android.widget.TextView
+import androidx.appcompat.app.AppCompatActivity
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
+import org.json.JSONObject
+
+/**
+ * Enrollment + status screen. Pairing-code exchange hits
+ * POST /api/v1/sentinel/auth/session Path B — stores sentinel_session
+ * in EncryptedSharedPreferences. No BIASHIKA storage, no WebView.
+ */
+class MainActivity : AppCompatActivity() {
+
+    private lateinit var status: TextView
+    private lateinit var emailInput: EditText
+    private lateinit var codeInput: EditText
+
+    override fun onCreate(savedInstanceState: Bundle?) {
+        super.onCreate(savedInstanceState)
+        setContentView(R.layout.activity_main)
+        status = findViewById(R.id.status)
+        emailInput = findViewById(R.id.emailInput)
+        codeInput = findViewById(R.id.codeInput)
+        findViewById<Button>(R.id.enrollButton).setOnClickListener { enroll() }
+        findViewById<Button>(R.id.vpnButton).setOnClickListener { startVpn() }
+        refreshStatus()
+    }
+
+    override fun onResume() { super.onResume(); refreshStatus() }
+
+    private fun refreshStatus() {
+        val enrolled = SentinelStore.sessionJson(this) != null
+        status.text = if (enrolled) {
+            "Enrolled — device ${SentinelStore.deviceId(this) ?: "?"}\nHeartbeat service: active"
+        } else {
+            "Not enrolled — enter the 6-digit pairing code from Sentinel Hub."
+        }
+    }
+
+    private fun enroll() {
+        val email = emailInput.text.toString()
+        val code = codeInput.text.toString()
+        if (email.isBlank() || !code.matches(Regex("\\d{6}"))) {
+            status.text = "Enter your email and the 6-digit pairing code."
+            return
+        }
+        status.text = "Exchanging pairing code…"
+        CoroutineScope(Dispatchers.IO).launch {
+            val resp = runCatching { ApiClient.enroll(this@MainActivity, email, code) }
+                .getOrElse {
+                    withContext(Dispatchers.Main) { status.text = "Network error — try again." }
+                    return@launch
+                }
+            val token = resp.optString("token")
+            withContext(Dispatchers.Main) {
+                if (token.isNotEmpty()) {
+                    SentinelStore.saveSession(
+                        this@MainActivity,
+                        JSONObject().put("token", token).put("deviceId", resp.optString("deviceId"))
+                            .put("email", resp.optString("email")).toString(),
+                        resp.optString("deviceId"),
+                        SentinelStore.apiBase(this@MainActivity)
+                    )
+                    SentinelHeartbeatService.start(this@MainActivity)
+                    status.text = "Enrolled! Heartbeat started — enable the VPN guard below."
+                } else {
+                    status.text = resp.optString("error", "Pairing failed — check the code.")
+                }
+            }
+        }
+    }
+
+    private fun startVpn() {
+        val intent = VpnService.prepare(this)
+        if (intent != null) {
+            startActivityForResult(intent, VPN_REQUEST)
+        } else {
+            startService(Intent(this, SentinelVpnService::class.java))
+            status.text = "VPN guard starting…"
+        }
+    }
+
+    @Deprecated("Deprecated in Java")
+    override fun onActivityResult(requestCode: Int, resultCode: Int, data: Intent?) {
+        super.onActivityResult(requestCode, resultCode, data)
+        if (requestCode == VPN_REQUEST && resultCode == Activity.RESULT_OK) {
+            startService(Intent(this, SentinelVpnService::class.java))
+            status.text = "VPN guard active."
+        }
+    }
+
+    companion object { private const val VPN_REQUEST = 0x5E11 }
+}

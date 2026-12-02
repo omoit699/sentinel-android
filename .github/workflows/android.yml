@@ -1,0 +1,28 @@
+name: Android APK
+
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: "17"
+      - uses: android-actions/setup-android@v3
+      - name: Install SDK packages
+        run: sdkmanager "platforms;android-34" "build-tools;34.0.0"
+      - name: Build debug APK
+        run: ./gradlew assembleDebug
+      - uses: actions/upload-artifact@v4
+        with:
+          name: sentinel-android-debug
+          path: app/build/outputs/apk/debug/*.apk
+      # Release signing intentionally disabled until ops provides the
+      # keystore as secrets: SENTINEL_KEYSTORE_BASE64,
+      # SENTINEL_STORE_PASSWORD, SENTINEL_KEY_PASSWORD.
