@@ -28,7 +28,7 @@ jobs:
           SENTINEL_STORE_PASSWORD: ${{ secrets.SENTINEL_KEYSTORE_PASSWORD }}
           SENTINEL_KEY_PASSWORD: ${{ secrets.SENTINEL_KEY_PASSWORD }}
           SENTINEL_KEY_ALIAS: ${{ secrets.SENTINEL_KEY_ALIAS }}
-        run: ./gradlew assembleRelease
+        run: bash gradlew assembleRelease
       - name: Verify + checksum
         run: |
           BT=$(ls $ANDROID_HOME/build-tools/*/apksigner | tail -1)
