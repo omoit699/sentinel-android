@@ -31,6 +31,11 @@ class SentinelHeartbeatService : Service() {
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
     private var localBridgeToken: String? = null
 
+    override fun onCreate() {
+        super.onCreate()
+        localBridgeToken = SentinelStore.localBridgeToken(this)
+    }
+
     override fun onBind(intent: Intent?): IBinder? = null
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
@@ -87,8 +92,10 @@ class SentinelHeartbeatService : Service() {
         localBridgeToken?.let { payload.put("localBridgeToken", it) }
         val resp = ApiClient.heartbeat(this, payload)
         if (resp.optInt("__http") == 200) {
-            resp.optString("nextLocalBridgeToken").takeIf { it.isNotEmpty() }
-                ?.let { localBridgeToken = it }
+            resp.optString("nextLocalBridgeToken").takeIf { it.isNotEmpty() }?.let {
+                localBridgeToken = it
+                SentinelStore.setLocalBridgeToken(this, it)
+            }
         } else {
             spool(payload.toString())
         }

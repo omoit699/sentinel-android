@@ -15,6 +15,8 @@ object SentinelStore {
     private const val KEY_DEVICE_ID = "device_id"
     private const val KEY_API_BASE = "api_base"
     private const val KEY_DNS_RESOLVER = "dns_resolver"
+    private const val KEY_AGENT_TOKEN = "agent_token"      // agt_… (daemon re-login)
+    private const val KEY_LOCAL_BRIDGE = "local_bridge_token"
 
     private fun prefs(ctx: Context): SharedPreferences {
         val key = MasterKey.Builder(ctx)
@@ -44,6 +46,16 @@ object SentinelStore {
 
     fun setDnsResolver(ctx: Context, resolver: String) {
         prefs(ctx).edit().putString(KEY_DNS_RESOLVER, resolver).apply()
+    }
+
+    fun agentToken(ctx: Context): String? = prefs(ctx).getString(KEY_AGENT_TOKEN, null)
+    fun setAgentToken(ctx: Context, token: String?) {
+        prefs(ctx).edit().putString(KEY_AGENT_TOKEN, token).apply()
+    }
+
+    fun localBridgeToken(ctx: Context): String? = prefs(ctx).getString(KEY_LOCAL_BRIDGE, null)
+    fun setLocalBridgeToken(ctx: Context, token: String?) {
+        prefs(ctx).edit().putString(KEY_LOCAL_BRIDGE, token).apply()
     }
 
     fun clear(ctx: Context) {

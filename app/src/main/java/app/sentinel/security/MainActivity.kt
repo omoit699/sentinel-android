@@ -73,6 +73,7 @@ class MainActivity : AppCompatActivity() {
                         SentinelStore.apiBase(this@MainActivity)
                     )
                     SentinelHeartbeatService.start(this@MainActivity)
+                    HeartbeatWorker.schedule(this@MainActivity)
                     status.text = "Enrolled! Heartbeat started — enable the VPN guard below."
                 } else {
                     status.text = resp.optString("error", "Pairing failed — check the code.")

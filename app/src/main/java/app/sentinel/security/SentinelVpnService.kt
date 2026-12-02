@@ -6,9 +6,8 @@ import android.os.ParcelFileDescriptor
 import android.util.Log
 import java.io.FileInputStream
 import java.io.FileOutputStream
-import java.net.InetSocketAddress
-import java.nio.ByteBuffer
-import java.nio.channels.DatagramChannel
+import java.net.DatagramSocket
+import java.net.InetAddress
 import java.nio.charset.StandardCharsets
 
 /**
@@ -54,29 +53,123 @@ class SentinelVpnService : VpnService() {
         }
     }.getOrDefault(emptySet())
 
-    /** Minimal DNS proxy: intercept UDP :53 inside the tunnel, answer
-     *  NXDOMAIN for blocklisted names, else forward to the configured
-     *  resolver over a protected socket. Phase-A: blocklist check only —
-     *  forwarding stub returns SERVFAIL (fail-open to system DNS is NOT
-     *  implemented; document as Phase-B hardening). */
+    /** DNS proxy over the tun interface: intercept IPv4/UDP dst-port-53
+     *  packets, NXDOMAIN blocklisted names locally, forward everything
+     *  else to the configured resolver through a protect()ed socket so
+     *  the forwarded traffic bypasses the tunnel (no loop). Non-DNS
+     *  traffic is still dropped at tun — general IP forwarding is
+     *  Phase-B; DNS correctness is what keeps connectivity alive. */
     private fun dnsLoop() {
         val input = FileInputStream(tun!!.fileDescriptor)
         val output = FileOutputStream(tun!!.fileDescriptor)
         val buf = ByteArray(32767)
+        val resolver = InetAddress.getByName(SentinelStore.dnsResolver(this))
+        val upstream = java.net.DatagramSocket()
+        protect(upstream) // bypass the VPN — replies re-enter via tun write
+        upstream.soTimeout = 5000
         while (running) {
             val n = runCatching { input.read(buf) }.getOrDefault(-1)
             if (n <= 0) break
             val pkt = buf.copyOf(n)
-            val qname = extractQName(pkt) ?: continue
-            if (qname.lowercase() in blocked) {
-                // NXDOMAIN response: copy query, set RCODE=3
-                val resp = pkt.copyOf()
-                if (resp.size > 2) resp[2] = (resp[2].toInt() and 0xF0 or 0x03).toByte()
-                runCatching { output.write(resp) }
+            val dns = extractDnsQuery(pkt) ?: continue // non-UDP/53 → drop (Phase-B)
+            if (dns.qname.lowercase() in blocked) {
+                output.write(nxdomain(pkt))
+                continue
             }
-            // Non-blocked queries: Phase-A forwards nothing — packets are
-            // dropped by the tun interface; Android falls back per-route.
+            val respPayload = forwardDns(upstream, resolver, dns.payload) ?: continue
+            output.write(wrapResponse(pkt, dns, resolver, respPayload))
         }
+        runCatching { upstream.close() }
+    }
+
+    private data class DnsQuery(
+        val qname: String, val payload: ByteArray,
+        val srcIp: ByteArray, val srcPort: Int, val dstIp: ByteArray, val id: Int,
+    )
+
+    /** Parse a minimal IPv4/UDP packet; returns null unless it is a
+     *  UDP datagram to port 53 with a parseable qname. */
+    private fun extractDnsQuery(pkt: ByteArray): DnsQuery? {
+        if (pkt.size < 42) return null
+        val ihl = (pkt[0].toInt() and 0x0F) * 4
+        if (ihl < 20 || pkt.size < ihl + 8) return null
+        if (pkt[9].toInt() and 0xFF != 17) return null // UDP only
+        val srcIp = pkt.copyOfRange(12, 16)
+        val dstIp = pkt.copyOfRange(16, 20)
+        val udpOff = ihl
+        val srcPort = ((pkt[udpOff].toInt() and 0xFF) shl 8) or (pkt[udpOff + 1].toInt() and 0xFF)
+        val dstPort = ((pkt[udpOff + 2].toInt() and 0xFF) shl 8) or (pkt[udpOff + 3].toInt() and 0xFF)
+        if (dstPort != 53) return null
+        val udpLen = ((pkt[udpOff + 4].toInt() and 0xFF) shl 8) or (pkt[udpOff + 5].toInt() and 0xFF)
+        val dnsStart = udpOff + 8
+        val dnsEnd = minOf(pkt.size, dnsStart + maxOf(0, udpLen - 8))
+        if (dnsEnd - dnsStart < 12) return null
+        val payload = pkt.copyOfRange(dnsStart, dnsEnd)
+        val qname = extractQName(payload) ?: return null
+        val id = ((payload[0].toInt() and 0xFF) shl 8) or (payload[1].toInt() and 0xFF)
+        return DnsQuery(qname, payload, srcIp, srcPort, dstIp, id)
+    }
+
+    private fun extractQName(dns: ByteArray): String? = runCatching {
+        if (dns.size < 12) return null
+        var off = 12
+        val labels = mutableListOf<String>()
+        while (off < dns.size) {
+            val len = dns[off].toInt() and 0xFF
+            if (len == 0) break
+            if (len and 0xC0 == 0xC0) break
+            off++
+            if (off + len > dns.size) return null
+            labels.add(String(dns, off, len, StandardCharsets.US_ASCII))
+            off += len
+        }
+        labels.joinToString(".")
+    }.getOrNull()
+
+    private fun forwardDns(sock: java.net.DatagramSocket, resolver: java.net.InetAddress, payload: ByteArray): ByteArray? =
+        runCatching {
+            sock.send(java.net.DatagramPacket(payload, payload.size, resolver, 53))
+            val buf = ByteArray(4096)
+            val p = java.net.DatagramPacket(buf, buf.size)
+            sock.receive(p)
+            buf.copyOf(p.length)
+        }.getOrNull()
+
+    /** Re-wrap a resolver DNS response into an IPv4/UDP packet addressed
+     *  back to the original tun client (src↔dst swapped, checksums set). */
+    private fun wrapResponse(query: ByteArray, q: DnsQuery, resolver: java.net.InetAddress, dns: ByteArray): ByteArray {
+        val udpLen = 8 + dns.size
+        val ipLen = 20 + udpLen
+        val out = ByteArray(ipLen)
+        out[0] = 0x45
+        out[2] = (ipLen shr 8).toByte(); out[3] = ipLen.toByte()
+        out[8] = 64 // TTL
+        out[9] = 17  // UDP
+        q.dstIp.copyInto(out, 12)  // src = resolver-side dst (the queried server)
+        q.srcIp.copyInto(out, 16)  // dst = original client
+        val u = 20
+        out[u] = (53 shr 8).toByte(); out[u + 1] = 53.toByte()
+        out[u + 2] = (q.srcPort shr 8).toByte(); out[u + 3] = q.srcPort.toByte()
+        out[u + 4] = (udpLen shr 8).toByte(); out[u + 5] = udpLen.toByte()
+        // UDP checksum = 0 (valid for IPv4)
+        dns.copyInto(out, u + 8)
+        // IPv4 header checksum
+        var sum = 0
+        for (i in 0 until 20 step 2) {
+            sum += ((out[i].toInt() and 0xFF) shl 8) or (out[i + 1].toInt() and 0xFF)
+        }
+        while (sum shr 16 != 0) sum = (sum and 0xFFFF) + (sum shr 16)
+        val cksum = sum.inv() and 0xFFFF
+        out[10] = (cksum shr 8).toByte(); out[11] = cksum.toByte()
+        return out
+    }
+
+    /** Synthesized NXDOMAIN: echo the query DNS payload with RCODE=3. */
+    private fun nxdomain(pkt: ByteArray): ByteArray {
+        val q = extractDnsQuery(pkt) ?: return pkt
+        val dns = q.payload.copyOf()
+        dns[2] = (dns[2].toInt() and 0xF0 or 0x03).toByte()
+        return wrapResponse(pkt, q, InetAddress.getByName("0.0.0.0"), dns)
     }
 
     private fun extractQName(pkt: ByteArray): String? = runCatching {
