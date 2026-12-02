@@ -72,6 +72,7 @@ class SentinelHeartbeatService : Service() {
     private suspend fun heartbeatLoop() {
         while (scope.isActive) {
             runCatching { beat() }
+            runCatching { kotlinx.coroutines.runBlocking { AdShieldSync.sync(this@SentinelHeartbeatService) } }
             drainSpool()
             delay(60_000)
         }

@@ -74,3 +74,7 @@ keystore as repo secrets (`SENTINEL_KEYSTORE_BASE64`,
 `docs/ARCHITECTURE.md` remains accurate; deltas since Phase A: `/devices/pair` is now self-service (ownerEmail forced server-side, 5/hr), and releases may be remote-backed via `downloadUrl` (see backend README).
 
 > **Documentation is part of the change.** Any wave that adds, removes, or changes behavior must update README.md and relevant docs/ in the same commit — a PR that changes behavior without updating docs is incomplete.
+
+## AdShield (Wave-113)
+
+DNS-layer ad/tracker filtering: `AdShieldStore`/`AdShieldEngine`/`AdShieldSync` enforce the signed `/adshield/intel` bundle + per-owner policy offline; verdict order allowlist → blocklist → intel; stats are aggregate counters only. Full contract + desktop/iOS capability notes: `docs/ADSHIELD.md`. Honest limit: HTTPS in-content ads are not DNS-blockable.

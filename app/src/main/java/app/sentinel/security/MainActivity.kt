@@ -36,9 +36,10 @@ class MainActivity : AppCompatActivity() {
         findViewById<Button>(R.id.vpnButton).setOnClickListener { startVpn() }
         findViewById<Button>(R.id.updateButton).setOnClickListener { checkUpdate() }
         refreshStatus()
+        refreshAdShield()
     }
 
-    override fun onResume() { super.onResume(); refreshStatus() }
+    override fun onResume() { super.onResume(); refreshStatus(); refreshAdShield() }
 
     private fun refreshStatus() {
         val enrolled = SentinelStore.sessionJson(this) != null
@@ -81,6 +82,15 @@ class MainActivity : AppCompatActivity() {
                 }
             }
         }
+    }
+
+    // AdShield section: policy mirrors + stats from AdShieldStore.
+    private fun refreshAdShield() {
+        val stats = runCatching { org.json.JSONObject(AdShieldStore.statsJson(this)) }.getOrDefault(org.json.JSONObject())
+        val pol = runCatching { org.json.JSONObject(AdShieldStore.policyJson(this) ?: "{}") }.getOrDefault(org.json.JSONObject())
+        val state = if (pol.length() == 0) "no policy synced" else
+            "master=${pol.optBoolean("masterEnabled", true)} profile=${pol.optString("profile","balanced")}${if (pol.optString("pausedUntil").isNotEmpty()) " paused" else ""}"
+        status.text = status.text.toString() + "\nAdShield: $state · blocked=${stats.optInt("blocked",0)}"
     }
 
     private fun checkUpdate() {

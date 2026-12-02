@@ -77,13 +77,23 @@ class SentinelVpnService : VpnService() {
         val upstream = java.net.DatagramSocket()
         protect(upstream) // bypass the VPN — replies re-enter via tun write
         upstream.soTimeout = 5000
+        // AdShield: policy + last-good signed bundle — offline enforcement.
+        val adShield = AdShieldEngine.reload(this)
         while (running) {
             val n = runCatching { input.read(buf) }.getOrDefault(-1)
             if (n <= 0) break
             val pkt = buf.copyOf(n)
             val dns = extractDnsQuery(pkt) ?: continue // non-UDP/53 → drop (Phase-B)
-            if (dns.qname.lowercase() in blocked) {
+            val q = dns.qname.lowercase()
+            val verdict = if (adShield.enabled) AdShieldEngine.verdict(q, adShield) else null
+            if (verdict == "allow") {
+                val respPayload = forwardDns(upstream, resolver, dns.payload) ?: continue
+                output.write(wrapResponse(pkt, dns, resolver, respPayload))
+                continue
+            }
+            if (verdict != null || q in blocked) {
                 output.write(nxdomain(pkt))
+                if (verdict != null && verdict != "custom") AdShieldStore.bumpStats(this, verdict)
                 continue
             }
             val respPayload = forwardDns(upstream, resolver, dns.payload) ?: continue
