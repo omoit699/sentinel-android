@@ -182,22 +182,6 @@ class SentinelVpnService : VpnService() {
         return wrapResponse(pkt, q, InetAddress.getByName("0.0.0.0"), dns)
     }
 
-    private fun extractQName(pkt: ByteArray): String? = runCatching {
-        if (pkt.size < 12) return null
-        var off = 12
-        val labels = mutableListOf<String>()
-        while (off < pkt.size) {
-            val len = pkt[off].toInt() and 0xFF
-            if (len == 0) break
-            if (len and 0xC0 == 0xC0) break // compression pointer — bail
-            off++
-            if (off + len > pkt.size) return null
-            labels.add(String(pkt, off, len, StandardCharsets.US_ASCII))
-            off += len
-        }
-        labels.joinToString(".")
-    }.getOrNull()
-
     override fun onRevoke() {
         running = false
         runCatching { tun?.close() }
