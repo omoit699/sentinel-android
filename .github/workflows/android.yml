@@ -14,7 +14,7 @@ jobs:
         with:
           distribution: temurin
           java-version: "17"
-      - uses: android-actions/setup-android@v3
+      # ubuntu-latest ships the Android SDK preinstalled; setup-android is deprecated/broken.
       - name: Install SDK packages
         run: sdkmanager "platforms;android-34" "build-tools;34.0.0"
       - name: Build debug APK
