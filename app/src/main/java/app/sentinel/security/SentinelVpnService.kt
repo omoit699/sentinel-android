@@ -44,14 +44,24 @@ class SentinelVpnService : VpnService() {
         return START_STICKY
     }
 
-    private fun fetchBlocklist(): Set<String> = runCatching {
-        val resp = ApiClient.blocklist(this)
-        val arr = resp.optJSONObject("blocklist")?.optJSONArray("domains")
-            ?: resp.optJSONArray("domains")
-        buildSet {
-            if (arr != null) for (i in 0 until arr.length()) add(arr.getString(i).lowercase())
-        }
-    }.getOrDefault(emptySet())
+    private fun fetchBlocklist(): Set<String> {
+        // Bundled snapshot first — DNS filtering must work fully offline.
+        val local = runCatching {
+            assets.open("blocklist.txt").bufferedReader().useLines { lines ->
+                lines.filter { it.isNotBlank() && !it.startsWith("#") }
+                    .map { it.trim().lowercase() }.toSet()
+            }
+        }.getOrDefault(emptySet())
+        val remote = runCatching {
+            val resp = ApiClient.blocklist(this)
+            val arr = resp.optJSONObject("blocklist")?.optJSONArray("domains")
+                ?: resp.optJSONArray("domains")
+            buildSet {
+                if (arr != null) for (i in 0 until arr.length()) add(arr.getString(i).lowercase())
+            }
+        }.getOrDefault(emptySet())
+        return local + remote // remote wins on conflict; union covers offline
+    }
 
     /** DNS proxy over the tun interface: intercept IPv4/UDP dst-port-53
      *  packets, NXDOMAIN blocklisted names locally, forward everything

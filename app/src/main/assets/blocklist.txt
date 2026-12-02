@@ -1,0 +1,7 @@
+# Sentinel bundled threat-intel snapshot — offline DNS blocklist seed.
+# Format: one domain per line (# comments ok). Refreshed from the
+# backend blocklist endpoint when online; DNS filtering must work from
+# this snapshot with zero connectivity.
+# Seed domains are placeholders pending the first live blocklist export.
+malware.example.invalid
+phish.example.invalid

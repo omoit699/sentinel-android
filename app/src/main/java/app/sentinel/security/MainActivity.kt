@@ -34,6 +34,7 @@ class MainActivity : AppCompatActivity() {
         codeInput = findViewById(R.id.codeInput)
         findViewById<Button>(R.id.enrollButton).setOnClickListener { enroll() }
         findViewById<Button>(R.id.vpnButton).setOnClickListener { startVpn() }
+        findViewById<Button>(R.id.updateButton).setOnClickListener { checkUpdate() }
         refreshStatus()
     }
 
@@ -79,6 +80,24 @@ class MainActivity : AppCompatActivity() {
                     status.text = resp.optString("error", "Pairing failed — check the code.")
                 }
             }
+        }
+    }
+
+    private fun checkUpdate() {
+        status.text = "Checking for updates…"
+        kotlinx.coroutines.CoroutineScope(kotlinx.coroutines.Dispatchers.Main).launch {
+            val r = UpdateChecker.latest(this@MainActivity)
+            if (r == null) { status.text = "Update check failed — try again."; return@launch }
+            if (!UpdateChecker.updateAvailable(this@MainActivity, r)) {
+                status.text = "Up to date (v${r.version})."; return@launch
+            }
+            status.text = "v${r.version} available — downloading…"
+            val apk = UpdateChecker.downloadVerified(this@MainActivity, r)
+            if (apk == null) {
+                status.text = "Update verification failed — keeping current install."; return@launch
+            }
+            UpdateChecker.promptInstall(this@MainActivity, apk)
+            status.text = "Confirm the install in the system prompt."
         }
     }
 
