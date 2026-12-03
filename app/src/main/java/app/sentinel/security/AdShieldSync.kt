@@ -23,7 +23,14 @@ object AdShieldSync {
             }.getOrDefault(0)
             val bundle = get(ctx, "/api/v1/sentinel/adshield/intel?since=$since") ?: return@runCatching false
             val secret = sessionToken(ctx) ?: return@runCatching false
-            if (!AdShieldEngine.verifySignature(bundle.toString(), secret)) return@runCatching false
+            // Wave-138: prefer Ed25519 canon verify when the bundle carries
+            // canonSigEd25519 and an intelPubKey was provisioned at session
+            // time; fall back to the legacy bundle-HMAC during rollover.
+            val session = runCatching { JSONObject(SentinelStore.sessionJson(ctx) ?: "{}") }.getOrNull()
+            val intelPub = session?.optString("intelPubKey") ?: ""
+            val canonOk = intelPub.isNotEmpty() && bundle.optString("canonSigEd25519").isNotEmpty() &&
+                AdShieldEngine.verifyCanonEd25519(bundle.toString(), intelPub)
+            if (!canonOk && !AdShieldEngine.verifySignature(bundle.toString(), secret)) return@runCatching false
             AdShieldStore.saveBundle(ctx, bundle.toString())
             true
         }.getOrDefault(false)

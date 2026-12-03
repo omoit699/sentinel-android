@@ -57,6 +57,30 @@ object AdShieldEngine {
         return l.intel[d] // category string or null
     }
 
+    /** Wave-138: verify canonSigEd25519 over the canonical
+     *  'domain|category' LF-joined sorted payload. Public key is the
+     *  X.509 DER bytes (base64) provisioned at enrollment — asymmetric,
+     *  so a compromised device cannot forge intel for other devices. */
+    fun verifyCanonEd25519(bundleJson: String, publicKeyB64: String): Boolean = runCatching {
+        val j = JSONObject(bundleJson)
+        val sigB64 = j.optString("canonSigEd25519")
+        if (sigB64.isEmpty()) return false
+        val entries = j.optJSONArray("entries") ?: return false
+        val lines = (0 until entries.length()).map { i ->
+            val e = entries.getJSONObject(i)
+            "${e.optString("domain")}|${e.optString("category")}"
+        }.sorted()
+        val canon = lines.joinToString("
+")
+        val keyBytes = android.util.Base64.decode(publicKeyB64, android.util.Base64.DEFAULT)
+        val pub = java.security.KeyFactory.getInstance("Ed25519")
+            .generatePublic(java.security.spec.X509EncodedKeySpec(keyBytes))
+        val verifier = java.security.Signature.getInstance("Ed25519")
+        verifier.initVerify(pub)
+        verifier.update(canon.toByteArray(Charsets.UTF_8))
+        verifier.verify(android.util.Base64.decode(sigB64, android.util.Base64.DEFAULT))
+    }.getOrDefault(false)
+
     /** Verify bundle HMAC before trusting it (called by sync worker). */
     fun verifySignature(bundleJson: String, secret: String): Boolean = runCatching {
         val j = JSONObject(bundleJson)
