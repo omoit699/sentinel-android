@@ -17,20 +17,18 @@ object AdShieldSync {
             get(ctx, "/api/v1/sentinel/adshield/policy")?.let {
                 it.optJSONObject("policy")?.let { p -> AdShieldStore.savePolicy(ctx, p.toString()) }
             }
-            // 2) intel delta — since=<last bundle version>
-            val since = runCatching {
-                JSONObject(AdShieldStore.bundleJson(ctx) ?: "{}").optLong("version", 0)
-            }.getOrDefault(0)
-            val bundle = get(ctx, "/api/v1/sentinel/adshield/intel?since=$since") ?: return@runCatching false
-            val secret = sessionToken(ctx) ?: return@runCatching false
-            // Wave-138: prefer Ed25519 canon verify when the bundle carries
-            // canonSigEd25519 and an intelPubKey was provisioned at session
-            // time; fall back to the legacy bundle-HMAC during rollover.
+            // Fetch a complete active snapshot. The backend's `since` mode
+            // returns only changed entries and has no deletion tombstones; storing
+            // that delta as a complete bundle would either erase old entries or
+            // retain revoked/expired entries indefinitely.
+            val bundle = get(ctx, "/api/v1/sentinel/adshield/intel?since=0") ?: return@runCatching false
             val session = runCatching { JSONObject(SentinelStore.sessionJson(ctx) ?: "{}") }.getOrNull()
             val intelPub = session?.optString("intelPubKey") ?: ""
-            val canonOk = intelPub.isNotEmpty() && bundle.optString("canonSigEd25519").isNotEmpty() &&
-                AdShieldEngine.verifyCanonEd25519(bundle.toString(), intelPub)
-            if (!canonOk && !AdShieldEngine.verifySignature(bundle.toString(), secret)) return@runCatching false
+            // The session JWT is NOT an HMAC signing key. Require the backend's
+            // Ed25519 signature and fail closed if the public key/signature is
+            // missing or invalid; do not accept an unverifiable intel bundle.
+            if (intelPub.isBlank() || bundle.optString("canonSigEd25519").isBlank()) return@runCatching false
+            if (!AdShieldEngine.verifyCanonEd25519(bundle.toString(), intelPub)) return@runCatching false
             AdShieldStore.saveBundle(ctx, bundle.toString())
             true
         }.getOrDefault(false)
@@ -42,10 +40,15 @@ object AdShieldSync {
 
     private fun get(ctx: Context, path: String): JSONObject? = runCatching {
         val conn = URL("${SentinelStore.apiBase(ctx)}$path").openConnection() as HttpURLConnection
-        conn.connectTimeout = 10000; conn.readTimeout = 15000
-        conn.setRequestProperty("X-App-ID", "studio")
-        sessionToken(ctx)?.let { conn.setRequestProperty("Authorization", "Bearer $it") }
-        if (conn.responseCode != 200) return null
-        JSONObject(conn.inputStream.bufferedReader().readText())
+        try {
+            conn.connectTimeout = 10000
+            conn.readTimeout = 15000
+            conn.setRequestProperty("X-App-ID", "studio")
+            sessionToken(ctx)?.let { conn.setRequestProperty("Authorization", "Bearer $it") }
+            if (conn.responseCode != 200) return null
+            JSONObject(conn.inputStream.bufferedReader().readText())
+        } finally {
+            conn.disconnect()
+        }
     }.getOrNull()
 }
