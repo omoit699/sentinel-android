@@ -43,8 +43,15 @@ class MainActivity : AppCompatActivity() {
 
     private fun refreshStatus() {
         val enrolled = SentinelStore.sessionJson(this) != null
+        val cm = getSystemService(android.content.Context.CONNECTIVITY_SERVICE) as android.net.ConnectivityManager
+        val vpnActive = cm.allNetworks.any { network ->
+            cm.getNetworkCapabilities(network)
+                ?.hasTransport(android.net.NetworkCapabilities.TRANSPORT_VPN) == true
+        }
         status.text = if (enrolled) {
-            "Enrolled — device ${SentinelStore.deviceId(this) ?: "?"}\nHeartbeat service: active"
+            "Enrolled — device ${SentinelStore.deviceId(this) ?: "?"}\n" +
+                "Heartbeat service: ${if (SentinelHeartbeatService.isRunning) "running" else "not running"}\n" +
+                "DNS guard: ${if (vpnActive) "VPN connected" else "not active"}"
         } else {
             "Not enrolled — enter the 6-digit pairing code from Sentinel Hub."
         }
