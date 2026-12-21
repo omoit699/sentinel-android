@@ -60,7 +60,10 @@ object AdShieldEngine {
         if (!isValidDomain(d)) return null
         if (matchesDomainRule(d, l.allow)) return "allow"
         if (matchesDomainRule(d, l.customBlock)) return "custom"
-        return l.intel.entries.firstOrNull { (rule, _) -> domainMatches(d, rule) }?.value
+        return l.intel.entries
+            .filter { (rule, _) -> domainMatches(d, rule) }
+            .maxByOrNull { (rule, _) -> rule.length }
+            ?.value
     }
 
     private fun matchesDomainRule(domain: String, rules: Set<String>): Boolean =
