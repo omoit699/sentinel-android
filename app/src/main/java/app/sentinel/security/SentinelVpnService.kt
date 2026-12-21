@@ -26,6 +26,7 @@ class SentinelVpnService : VpnService() {
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
         if (running) return START_STICKY
+        SentinelStore.setVpnActive(this, false)
         blocked = fetchBlocklist()
         val builder = Builder()
             .setSession("Sentinel Security")
