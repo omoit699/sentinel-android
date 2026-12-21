@@ -78,10 +78,17 @@ class SentinelVpnService : VpnService() {
         protect(upstream) // bypass the VPN — replies re-enter via tun write
         upstream.soTimeout = 5000
         // AdShield: policy + last-good signed bundle — offline enforcement.
-        val adShield = AdShieldEngine.reload(this)
+        // Refresh periodically so backend policy changes take effect without
+        // requiring the user to disconnect and reconnect the VPN.
+        var adShield = AdShieldEngine.reload(this)
+        var nextPolicyReload = android.os.SystemClock.elapsedRealtime() + 60_000L
         while (running) {
             val n = runCatching { input.read(buf) }.getOrDefault(-1)
             if (n <= 0) break
+            if (android.os.SystemClock.elapsedRealtime() >= nextPolicyReload) {
+                adShield = AdShieldEngine.reload(this)
+                nextPolicyReload = android.os.SystemClock.elapsedRealtime() + 60_000L
+            }
             val pkt = buf.copyOf(n)
             val dns = extractDnsQuery(pkt) ?: continue // non-UDP/53 → drop (Phase-B)
             val q = dns.qname.lowercase()
