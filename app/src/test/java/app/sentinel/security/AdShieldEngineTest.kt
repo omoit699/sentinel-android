@@ -41,6 +41,12 @@ class AdShieldEngineTest {
     }
 
     @Test
+    fun respectsDisabledThreatCategories() {
+        val withCategoryDisabled = policy.copy(disabledCategories = setOf("malware"))
+        assertNull(AdShieldEngine.verdict("host.malware.example", withCategoryDisabled))
+    }
+
+    @Test
     fun rejectsMalformedDomain() {
         assertNull(AdShieldEngine.verdict("bad..example", policy))
         assertNull(AdShieldEngine.verdict("-bad.example", policy))
