@@ -94,8 +94,7 @@ object AdShieldEngine {
             val e = entries.getJSONObject(i)
             "${e.optString("domain")}|${e.optString("category")}"
         }.sorted()
-        val canon = lines.joinToString("
-")
+        val canon = lines.joinToString("\n")
         val keyBytes = java.util.Base64.getDecoder().decode(publicKeyB64)
         val provider = java.security.Security.getProvider("BC")
             ?: org.bouncycastle.jce.provider.BouncyCastleProvider().also {
