@@ -80,21 +80,28 @@ the newest value before the next beat.
   oldest-first until a non-200 or empty file.
 - Spool is app-private; never leaves the device except via heartbeat.
 
-## 6. VPN / DNS guard (Phase A scope)
+## 6. VPN / DNS guard (DNS-only scope)
 
 `SentinelVpnService` (`android.net.VpnService`) establishes a local
-tunnel (`10.8.0.2/32`, default route) and intercepts DNS (:53) inside
-the tun interface:
+tunnel (`10.8.0.2/32`) and routes only the configured IPv4 DNS resolver
+address (/32) through the TUN interface. It deliberately does NOT install
+a default route: the packet loop is not a general IP forwarder.
 
+- IPv4 UDP/53 queries to the configured resolver are parsed.
 - Blocklisted qnames → NXDOMAIN (RCODE=3) synthesized locally.
-- Non-blocked queries: Phase-A drops them at the tun layer — real
-  forwarding via a `protect()`ed socket is Phase-B hardening (see
-  ARCHITECTURE notes in code). UI must report "filter active" honestly:
-  blocklisting works, full DNS proxying does not yet.
-- Fails OPEN: `VpnService.prepare()` denial or `establish() == null`
-  stops the service and surfaces state — never blackholes traffic.
-- Always-on VPN: `BootReceiver` restarts the tunnel only when the user
-  enabled Android always-on VPN; otherwise heartbeat restarts alone.
+- Allowed/non-blocked UDP DNS queries are forwarded upstream through a
+  `protect()`ed socket to avoid a VPN routing loop.
+- Ordinary IP traffic is intentionally left outside the tunnel. TCP DNS,
+  IPv6 DNS, DoH inspection and general IP forwarding are not implemented.
+  Do not describe this as full-device VPN protection.
+- The current resolver configuration must resolve to IPv4. An IPv6-only
+  resolver is rejected rather than creating an unsafe tunnel.
+- VPN permission denial, tunnel establishment failure or invalid resolver
+  stops the filter and reports inactive state. Physical-device validation
+  is still required for ordinary browsing, resolver failure, DoH, IPv6,
+  network transitions and Android always-on behavior.
+- Always-on VPN: `BootReceiver` restarts the DNS-only tunnel only when the
+  user enabled Android always-on VPN; otherwise heartbeat restarts alone.
 
 ## 7. Posture collector (honest capability reporting)
 
@@ -106,9 +113,8 @@ then. No capability is claimed that isn't measured.
 
 ## 8. Platform status
 
-- **Android**: this repo — enrollment, heartbeat, spool, VPN DNS
-  blocklist skeleton. Emulator-verified build; real-device DNS/VPN
-  behavior needs hardware.
+- **Android**: this repo — enrollment, heartbeat, spool, DNS-only UDP/53 filter with a resolver-scoped route. Debug build CI passed;
+  physical-device DNS/network acceptance is still required.
 - **iOS**: Phase B — blocked on Apple Developer account +
   `com.apple.developer.networking.networkextension` entitlement and
   `packet-tunnel-provider` extension target. Same contract; the iOS
