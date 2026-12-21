@@ -75,10 +75,17 @@ class SentinelHeartbeatService : Service() {
     }
 
     private suspend fun heartbeatLoop() {
+        var nextIntelSyncAt = 0L
         while (kotlinx.coroutines.currentCoroutineContext().isActive) {
-            runCatching { beat() }
-            runCatching { AdShieldSync.sync(this@SentinelHeartbeatService) }
-            drainSpool()
+            synchronized(SentinelStore.heartbeatLock) {
+                runCatching { beat() }
+                drainSpool()
+            }
+            val now = android.os.SystemClock.elapsedRealtime()
+            if (now >= nextIntelSyncAt) {
+                runCatching { AdShieldSync.sync(this@SentinelHeartbeatService) }
+                nextIntelSyncAt = now + 15 * 60_000L
+            }
             delay(60_000)
         }
     }
@@ -96,7 +103,10 @@ class SentinelHeartbeatService : Service() {
             .put("vpnActive", vpnActive())
             .put("timestamp", System.currentTimeMillis())
         localBridgeToken?.let { payload.put("localBridgeToken", it) }
-        val resp = ApiClient.heartbeat(this, payload)
+        val resp = runCatching { ApiClient.heartbeat(this, payload) }.getOrElse {
+            spool(payload.toString())
+            return
+        }
         if (resp.optInt("__http") == 200) {
             resp.optString("nextLocalBridgeToken").takeIf { it.isNotEmpty() }?.let {
                 localBridgeToken = it
@@ -120,13 +130,7 @@ class SentinelHeartbeatService : Service() {
         )
     }
 
-    private fun vpnActive(): Boolean {
-        val cm = getSystemService(Context.CONNECTIVITY_SERVICE) as android.net.ConnectivityManager
-        return cm.allNetworks.any { n ->
-            val caps = cm.getNetworkCapabilities(n)
-            caps?.hasTransport(android.net.NetworkCapabilities.TRANSPORT_VPN) == true
-        }
-    }
+    private fun vpnActive(): Boolean = SentinelStore.isVpnActive(this)
 
     // Offline spool: app-private spool.jsonl, cap 50, drain oldest-first.
     private fun spool(line: String) {
@@ -141,11 +145,22 @@ class SentinelHeartbeatService : Service() {
         if (!f.exists() || f.length() == 0L) return
         val lines = f.readLines().filter { it.isNotBlank() }
         var idx = 0
+        var token = SentinelStore.localBridgeToken(this) ?: localBridgeToken
         while (idx < lines.size) {
+            val payload = runCatching { JSONObject(lines[idx]) }.getOrNull() ?: run {
+                idx++
+                continue
+            }
+            token?.let { payload.put("localBridgeToken", it) }
             val resp = runCatching {
-                ApiClient.heartbeat(this, JSONObject(lines[idx]))
+                ApiClient.heartbeat(this, payload)
             }.getOrNull() ?: break
             if (resp.optInt("__http") != 200) break
+            resp.optString("nextLocalBridgeToken").takeIf { it.isNotEmpty() }?.let {
+                token = it
+                localBridgeToken = it
+                SentinelStore.setLocalBridgeToken(this, it)
+            }
             idx++
         }
         if (idx > 0) {
