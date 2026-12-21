@@ -5,41 +5,70 @@ on:
     tags: ["v*"]
   workflow_dispatch:
 
+permissions:
+  contents: read
+
 jobs:
   release:
     runs-on: ubuntu-latest
+    timeout-minutes: 45
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-java@v4
-        with: { distribution: temurin, java-version: "17" }
-      # ubuntu-latest ships the Android SDK preinstalled; the deprecated
-      # android-actions/setup-android action fails on sdkmanager 'tools'.
-      - name: Install SDK
+        with:
+          distribution: temurin
+          java-version: "17"
+      - name: Install SDK packages
         run: |
-          SDKM=$(ls -d $ANDROID_HOME/cmdline-tools/*/bin/sdkmanager $ANDROID_HOME/tools/bin/sdkmanager 2>/dev/null | head -1)
+          SDKM=$(find "$ANDROID_HOME/cmdline-tools" -path '*/bin/sdkmanager' -type f | sort -V | tail -1)
+          test -n "$SDKM"
           yes | "$SDKM" --licenses >/dev/null 2>&1 || true
           "$SDKM" "platforms;android-34" "build-tools;34.0.0"
-      - name: Decode keystore
+      - name: Decode release keystore
         env:
           SENTINEL_KEYSTORE_B64: ${{ secrets.SENTINEL_KEYSTORE_B64 }}
-        run: echo "$SENTINEL_KEYSTORE_B64" | base64 -d > sentinel-release.jks
+        run: |
+          test -n "$SENTINEL_KEYSTORE_B64" || { echo "Missing SENTINEL_KEYSTORE_B64"; exit 1; }
+          printf '%s' "$SENTINEL_KEYSTORE_B64" | base64 --decode > sentinel-release.jks
+          test -s sentinel-release.jks
       - name: Build signed release APK
         env:
           SENTINEL_STORE_PASSWORD: ${{ secrets.SENTINEL_KEYSTORE_PASSWORD }}
           SENTINEL_KEY_PASSWORD: ${{ secrets.SENTINEL_KEY_PASSWORD }}
           SENTINEL_KEY_ALIAS: ${{ secrets.SENTINEL_KEY_ALIAS }}
-        run: bash gradlew assembleRelease
-      - name: Verify + checksum
         run: |
-          BT=$(ls $ANDROID_HOME/build-tools/*/apksigner | tail -1)
-          $BT verify --print-certs app/build/outputs/apk/release/*.apk
-          sha256sum app/build/outputs/apk/release/*.apk | tee sha256.txt
+          test -n "$SENTINEL_STORE_PASSWORD"
+          test -n "$SENTINEL_KEY_PASSWORD"
+          test -n "$SENTINEL_KEY_ALIAS"
+          bash ./gradlew --no-daemon assembleRelease
+      - name: Verify signature, package metadata and checksum
+        run: |
+          APK="app/build/outputs/apk/release/app-release.apk"
+          test -s "$APK"
+          BT="$ANDROID_HOME/build-tools/34.0.0"
+          "$BT/apksigner" verify --verbose --print-certs "$APK"
+          "$BT/aapt" dump badging "$APK" | tee apk-badging.txt
+          grep -q "package: name='app.sentinel.security'" apk-badging.txt
+          grep -q "sdkVersion:'26'" apk-badging.txt
+          sha256sum "$APK" | tee sha256.txt
+      - name: Install and launch signed release APK on Android emulator
+        uses: reactivecircus/android-emulator-runner@v2
+        with:
+          api-level: 34
+          target: google_apis
+          arch: x86_64
+          profile: pixel_2
+          script: |
+            adb install -r app/build/outputs/apk/release/app-release.apk
+            adb shell pm path app.sentinel.security
+            adb shell monkey -p app.sentinel.security -c android.intent.category.LAUNCHER 1
+            sleep 5
+            adb shell pidof app.sentinel.security
       - uses: actions/upload-artifact@v4
         with:
           name: sentinel-android-release
           path: |
             app/build/outputs/apk/release/*.apk
             sha256.txt
-      # Publish step: POST metadata + artifact path to
-      # /api/v1/sentinel/releases/android/publish (staff-gated) once
-      # SENTINEL_RELEASES_DIR is provisioned — ops step, not in CI yet.
+      # Publishing to the Sentinel backend remains a separate staff-gated
+      # operation after the signed artifact passes this install/launch gate.
