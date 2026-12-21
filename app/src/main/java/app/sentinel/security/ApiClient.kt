@@ -40,8 +40,4 @@ object ApiClient {
     /** 60s heartbeat — same payload shape as the desktop daemon. */
     fun heartbeat(ctx: Context, payload: JSONObject): JSONObject =
         post(ctx, "/api/v1/sentinel/devices/heartbeat", payload)
-
-    /** Local blocklist seed for the VPN DNS filter. */
-    fun blocklist(ctx: Context): JSONObject =
-        post(ctx, "/api/v1/sentinel/blocklist/status", JSONObject(), auth = true)
 }
