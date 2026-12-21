@@ -114,8 +114,17 @@ class MainActivity : AppCompatActivity() {
             if (apk == null) {
                 status.text = "Update verification failed — keeping current install."; return@launch
             }
-            UpdateChecker.promptInstall(this@MainActivity, apk)
-            status.text = "Confirm the install in the system prompt."
+            val opened = runCatching {
+                UpdateChecker.promptInstall(this@MainActivity, apk)
+            }.getOrElse {
+                status.text = "Could not open Android's installer. Check install permissions and try again."
+                return@launch
+            }
+            status.text = if (opened) {
+                "Confirm the Sentinel update in Android's installer."
+            } else {
+                "Allow installs from Sentinel in Android settings, return here, and check for the update again."
+            }
         }
     }
 
