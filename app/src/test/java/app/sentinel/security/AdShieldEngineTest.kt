@@ -46,4 +46,38 @@ class AdShieldEngineTest {
         assertNull(AdShieldEngine.verdict("-bad.example", policy))
         assertNull(AdShieldEngine.verdict("bad.example/path", policy))
     }
+
+    @Test
+    fun verifiesBackendEd25519CanonicalSignature() {
+        val pair = java.security.KeyPairGenerator.getInstance("Ed25519").generateKeyPair()
+        val canonical = "ads.example|adware\nmalware.example|malware"
+        val signer = java.security.Signature.getInstance("Ed25519")
+        signer.initSign(pair.private)
+        signer.update(canonical.toByteArray(Charsets.UTF_8))
+        val signature = java.util.Base64.getEncoder().encodeToString(signer.sign())
+        val publicKey = java.util.Base64.getEncoder().encodeToString(pair.public.encoded)
+        val bundle = org.json.JSONObject()
+            .put("entries", org.json.JSONArray()
+                .put(org.json.JSONObject().put("domain", "malware.example").put("category", "malware"))
+                .put(org.json.JSONObject().put("domain", "ads.example").put("category", "adware")))
+            .put("canonSigEd25519", signature)
+
+        assertEquals(true, AdShieldEngine.verifyCanonEd25519(bundle.toString(), publicKey))
+    }
+
+    @Test
+    fun rejectsTamperedBackendEd25519CanonicalSignature() {
+        val pair = java.security.KeyPairGenerator.getInstance("Ed25519").generateKeyPair()
+        val signer = java.security.Signature.getInstance("Ed25519")
+        signer.initSign(pair.private)
+        signer.update("safe.example|adware".toByteArray(Charsets.UTF_8))
+        val signature = java.util.Base64.getEncoder().encodeToString(signer.sign())
+        val publicKey = java.util.Base64.getEncoder().encodeToString(pair.public.encoded)
+        val tampered = org.json.JSONObject()
+            .put("entries", org.json.JSONArray()
+                .put(org.json.JSONObject().put("domain", "evil.example").put("category", "malware")))
+            .put("canonSigEd25519", signature)
+
+        assertEquals(false, AdShieldEngine.verifyCanonEd25519(tampered.toString(), publicKey))
+    }
 }
