@@ -118,9 +118,14 @@ class SentinelVpnService : VpnService() {
      *  UDP datagram to port 53 with a parseable qname. */
     private fun extractDnsQuery(pkt: ByteArray): DnsQuery? {
         if (pkt.size < 42) return null
+        if ((pkt[0].toInt() ushr 4 and 0x0F) != 4) return null
         val ihl = (pkt[0].toInt() and 0x0F) * 4
-        if (ihl < 20 || pkt.size < ihl + 8) return null
+        if (ihl < 20 || ihl > 60 || pkt.size < ihl + 8) return null
         if (pkt[9].toInt() and 0xFF != 17) return null // UDP only
+        // Fragmented datagrams require reassembly, which this DNS proxy does
+        // not implement. Reject all fragments rather than parsing partial data.
+        val fragmentField = ((pkt[6].toInt() and 0xFF) shl 8) or (pkt[7].toInt() and 0xFF)
+        if ((fragmentField and 0x3FFF) != 0) return null
         val srcIp = pkt.copyOfRange(12, 16)
         val dstIp = pkt.copyOfRange(16, 20)
         val udpOff = ihl
@@ -128,10 +133,13 @@ class SentinelVpnService : VpnService() {
         val dstPort = ((pkt[udpOff + 2].toInt() and 0xFF) shl 8) or (pkt[udpOff + 3].toInt() and 0xFF)
         if (dstPort != 53) return null
         val udpLen = ((pkt[udpOff + 4].toInt() and 0xFF) shl 8) or (pkt[udpOff + 5].toInt() and 0xFF)
+        if (udpLen < 20 || udpOff + udpLen > pkt.size) return null
         val dnsStart = udpOff + 8
-        val dnsEnd = minOf(pkt.size, dnsStart + maxOf(0, udpLen - 8))
+        val dnsEnd = udpOff + udpLen
         if (dnsEnd - dnsStart < 12) return null
         val payload = pkt.copyOfRange(dnsStart, dnsEnd)
+        val questionCount = ((payload[4].toInt() and 0xFF) shl 8) or (payload[5].toInt() and 0xFF)
+        if (questionCount < 1 || (payload[2].toInt() and 0x80) != 0) return null
         val qname = extractQName(payload) ?: return null
         val id = ((payload[0].toInt() and 0xFF) shl 8) or (payload[1].toInt() and 0xFF)
         return DnsQuery(qname, payload, srcIp, srcPort, dstIp, id)
@@ -155,10 +163,15 @@ class SentinelVpnService : VpnService() {
 
     private fun forwardDns(sock: java.net.DatagramSocket, resolver: java.net.InetAddress, payload: ByteArray): ByteArray? =
         runCatching {
-            sock.send(java.net.DatagramPacket(payload, payload.size, resolver, 53))
+            // Accept replies only from the configured resolver and validate the
+            // DNS transaction ID before returning a packet to the VPN client.
+            sock.connect(resolver, 53)
+            sock.send(java.net.DatagramPacket(payload, payload.size))
             val buf = ByteArray(4096)
             val p = java.net.DatagramPacket(buf, buf.size)
             sock.receive(p)
+            if (p.length < 12 || payload.size < 2) return null
+            if (buf[0] != payload[0] || buf[1] != payload[1]) return null
             buf.copyOf(p.length)
         }.getOrNull()
 
@@ -195,7 +208,10 @@ class SentinelVpnService : VpnService() {
     private fun nxdomain(pkt: ByteArray): ByteArray {
         val q = extractDnsQuery(pkt) ?: return pkt
         val dns = q.payload.copyOf()
-        dns[2] = (dns[2].toInt() and 0xF0 or 0x03).toByte()
+        // DNS flags are bytes 2-3: QR is bit 7 of byte 2 and RCODE
+        // occupies the low four bits of byte 3. Do not overwrite opcode bits.
+        dns[2] = (dns[2].toInt() or 0x80).toByte()
+        dns[3] = (dns[3].toInt() and 0xF0 or 0x03).toByte()
         return wrapResponse(pkt, q, InetAddress.getByName("0.0.0.0"), dns)
     }
 
