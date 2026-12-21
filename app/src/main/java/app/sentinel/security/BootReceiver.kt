@@ -3,7 +3,6 @@ package app.sentinel.security
 import android.content.BroadcastReceiver
 import android.content.Context
 import android.content.Intent
-import android.net.VpnService
 
 /**
  * BOOT_COMPLETED → restart the heartbeat foreground service.
@@ -15,8 +14,14 @@ class BootReceiver : BroadcastReceiver() {
         if (intent.action != Intent.ACTION_BOOT_COMPLETED) return
         if (SentinelStore.sessionJson(context) == null) return // not enrolled
         SentinelHeartbeatService.start(context)
+        // VpnService.prepare() only reports whether the user granted VPN
+        // consent; it does NOT indicate Android's always-on VPN setting.
+        // Restart only when Settings explicitly names this package.
         val alwaysOn = runCatching {
-            VpnService.prepare(context) == null // already-consented always-on state
+            android.provider.Settings.Secure.getString(
+                context.contentResolver,
+                android.provider.Settings.Secure.ALWAYS_ON_VPN_APP
+            ) == context.packageName
         }.getOrDefault(false)
         if (alwaysOn) {
             context.startService(Intent(context, SentinelVpnService::class.java))
