@@ -96,7 +96,7 @@ object AdShieldEngine {
         }.sorted()
         val canon = lines.joinToString("
 ")
-        val keyBytes = android.util.Base64.decode(publicKeyB64, android.util.Base64.DEFAULT)
+        val keyBytes = java.util.Base64.getDecoder().decode(publicKeyB64)
         val provider = java.security.Security.getProvider("BC")
             ?: org.bouncycastle.jce.provider.BouncyCastleProvider().also {
                 java.security.Security.addProvider(it)
@@ -106,7 +106,7 @@ object AdShieldEngine {
         val verifier = java.security.Signature.getInstance("Ed25519", provider)
         verifier.initVerify(pub)
         verifier.update(canon.toByteArray(Charsets.UTF_8))
-        verifier.verify(android.util.Base64.decode(sigB64, android.util.Base64.DEFAULT))
+        verifier.verify(java.util.Base64.getDecoder().decode(sigB64))
     }.getOrDefault(false)
 
 
