@@ -36,17 +36,27 @@ jobs:
           SENTINEL_STORE_PASSWORD: ${{ secrets.SENTINEL_KEYSTORE_PASSWORD }}
           SENTINEL_KEY_PASSWORD: ${{ secrets.SENTINEL_KEY_PASSWORD }}
           SENTINEL_KEY_ALIAS: ${{ secrets.SENTINEL_KEY_ALIAS }}
+          SENTINEL_CERT_SHA256: ${{ secrets.SENTINEL_ANDROID_CERT_SHA256 }}
         run: |
           test -n "$SENTINEL_STORE_PASSWORD"
           test -n "$SENTINEL_KEY_PASSWORD"
           test -n "$SENTINEL_KEY_ALIAS"
+          test -n "$SENTINEL_CERT_SHA256" || { echo "Missing SENTINEL_ANDROID_CERT_SHA256 (must match published v0.1.0 signer)"; exit 1; }
+          EXPECTED_CERT=$(printf '%s' "$SENTINEL_CERT_SHA256" | tr -d ':[:space:]' | tr '[:upper:]' '[:lower:]')
+          [[ "$EXPECTED_CERT" =~ ^[0-9a-f]{64}$ ]] || { echo "Invalid SHA-256 certificate fingerprint"; exit 1; }
           bash ./gradlew --no-daemon assembleRelease
       - name: Verify signature, package metadata and checksum
+        env:
+          SENTINEL_CERT_SHA256: ${{ secrets.SENTINEL_ANDROID_CERT_SHA256 }}
         run: |
           APK="app/build/outputs/apk/release/app-release.apk"
           test -s "$APK"
           BT="$ANDROID_HOME/build-tools/34.0.0"
-          "$BT/apksigner" verify --verbose --print-certs "$APK"
+          SIGNATURE_OUTPUT=$("$BT/apksigner" verify --verbose --print-certs "$APK")
+          printf '%s\\n' "$SIGNATURE_OUTPUT"
+          EXPECTED_CERT=$(printf '%s' "$SENTINEL_CERT_SHA256" | tr -d ':[:space:]' | tr '[:upper:]' '[:lower:]')
+          ACTUAL_CERT=$(printf '%s\\n' "$SIGNATURE_OUTPUT" | sed -n 's/.*certificate SHA-256 digest: //p' | head -1 | tr '[:upper:]' '[:lower:]')
+          test -n "$EXPECTED_CERT" && test "$ACTUAL_CERT" = "$EXPECTED_CERT" || { echo "Release signer does not match the pinned v0.1.0 certificate"; exit 1; }
           "$BT/aapt" dump badging "$APK" | tee apk-badging.txt
           grep -q "package: name='app.sentinel.security'" apk-badging.txt
           grep -q "sdkVersion:'26'" apk-badging.txt
