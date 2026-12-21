@@ -147,7 +147,9 @@ class SentinelHeartbeatService : Service() {
         var idx = 0
         var token = SentinelStore.localBridgeToken(this) ?: localBridgeToken
         while (idx < lines.size) {
-            val payload = runCatching { JSONObject(lines[idx]) }.getOrNull() ?: run {
+            val payload = try {
+                JSONObject(lines[idx])
+            } catch (_: Exception) {
                 idx++
                 continue
             }
