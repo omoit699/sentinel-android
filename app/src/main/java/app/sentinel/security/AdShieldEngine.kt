@@ -2,9 +2,6 @@ package app.sentinel.security
 
 import android.content.Context
 import org.json.JSONObject
-import java.security.MessageDigest
-import javax.crypto.Mac
-import javax.crypto.spec.SecretKeySpec
 
 /** Loads policy + signed intel bundle into lookup sets.
  *  DNS-layer only — HTTPS in-content ads are NOT blockable here. */
@@ -100,23 +97,17 @@ object AdShieldEngine {
         val canon = lines.joinToString("
 ")
         val keyBytes = android.util.Base64.decode(publicKeyB64, android.util.Base64.DEFAULT)
-        val pub = java.security.KeyFactory.getInstance("Ed25519")
+        val provider = java.security.Security.getProvider("BC")
+            ?: org.bouncycastle.jce.provider.BouncyCastleProvider().also {
+                java.security.Security.addProvider(it)
+            }
+        val pub = java.security.KeyFactory.getInstance("Ed25519", provider)
             .generatePublic(java.security.spec.X509EncodedKeySpec(keyBytes))
-        val verifier = java.security.Signature.getInstance("Ed25519")
+        val verifier = java.security.Signature.getInstance("Ed25519", provider)
         verifier.initVerify(pub)
         verifier.update(canon.toByteArray(Charsets.UTF_8))
         verifier.verify(android.util.Base64.decode(sigB64, android.util.Base64.DEFAULT))
     }.getOrDefault(false)
 
-    /** Verify bundle HMAC before trusting it (called by sync worker). */
-    fun verifySignature(bundleJson: String, secret: String): Boolean = runCatching {
-        val j = JSONObject(bundleJson)
-        val sig = j.optString("signature")
-        j.remove("signature")
-        val payload = j.toString()
-        val mac = Mac.getInstance("HmacSHA256")
-        mac.init(SecretKeySpec(secret.toByteArray(), "HmacSHA256"))
-        val expected = mac.doFinal(payload.toByteArray()).joinToString("") { "%02x".format(it) }
-        MessageDigest.isEqual(expected.toByteArray(), sig.toByteArray())
-    }.getOrDefault(false)
+
 }
