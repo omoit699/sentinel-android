@@ -35,11 +35,13 @@ class SentinelVpnService : VpnService() {
             .setBlocking(false)
         tun = builder.establish()
         if (tun == null) {
+            SentinelStore.setVpnActive(this, false)
             Log.w(TAG, "VPN permission revoked or tunnel refused — failing open")
             stopSelf()
             return START_NOT_STICKY
         }
         running = true
+        SentinelStore.setVpnActive(this, true)
         Thread({ dnsLoop() }, "sentinel-dns").apply { isDaemon = true; start() }
         return START_STICKY
     }
@@ -214,12 +216,14 @@ class SentinelVpnService : VpnService() {
 
     override fun onRevoke() {
         running = false
+        SentinelStore.setVpnActive(this, false)
         runCatching { tun?.close() }
         stopSelf()
     }
 
     override fun onDestroy() {
         running = false
+        SentinelStore.setVpnActive(this, false)
         runCatching { tun?.close() }
         super.onDestroy()
     }
