@@ -50,11 +50,35 @@ object AdShieldEngine {
     fun current(): Loaded? = cached
 
     /** Returns 'allow' | 'custom' | category | null (forward). */
+    /**
+     * Match a queried host against an exact domain or one of its parent
+     * domains. A dot boundary is required so unrelated suffixes cannot
+     * match. Allow rules take precedence over block rules.
+     */
     fun verdict(domain: String, l: Loaded): String? {
-        val d = domain.lowercase()
-        if (d in l.allow) return "allow"
-        if (d in l.customBlock) return "custom"
-        return l.intel[d] // category string or null
+        val d = domain.trim().lowercase().trimEnd('.')
+        if (!isValidDomain(d)) return null
+        if (matchesDomainRule(d, l.allow)) return "allow"
+        if (matchesDomainRule(d, l.customBlock)) return "custom"
+        return l.intel.entries.firstOrNull { (rule, _) -> domainMatches(d, rule) }?.value
+    }
+
+    private fun matchesDomainRule(domain: String, rules: Set<String>): Boolean =
+        rules.any { domainMatches(domain, it) }
+
+    private fun domainMatches(domain: String, rule: String): Boolean {
+        val normalized = rule.trim().lowercase().trimEnd('.')
+        return normalized.isNotEmpty() &&
+            (domain == normalized || domain.endsWith(".$normalized"))
+    }
+
+    private fun isValidDomain(domain: String): Boolean {
+        if (domain.isEmpty() || domain.length > 253) return false
+        return domain.split('.').all { label ->
+            label.isNotEmpty() && label.length <= 63 &&
+                label.first().isLetterOrDigit() && label.last().isLetterOrDigit() &&
+                label.all { it.isLetterOrDigit() || it == '-' }
+        }
     }
 
     /** Wave-138: verify canonSigEd25519 over the canonical
