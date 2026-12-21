@@ -88,7 +88,7 @@ class SentinelVpnService : VpnService() {
                 output.write(wrapResponse(pkt, dns, resolver, respPayload))
                 continue
             }
-            if (verdict != null || q in blocked) {
+            if (verdict != null || isBlockedBySnapshot(q, blocked)) {
                 output.write(nxdomain(pkt))
                 if (verdict != null && verdict != "custom") AdShieldStore.bumpStats(this, verdict)
                 continue
@@ -98,6 +98,13 @@ class SentinelVpnService : VpnService() {
         }
         runCatching { upstream.close() }
     }
+
+    private fun isBlockedBySnapshot(domain: String, rules: Set<String>): Boolean =
+        rules.any { rule ->
+            val normalized = rule.trim().lowercase().trimEnd('.')
+            normalized.isNotEmpty() &&
+                (domain == normalized || domain.endsWith(".$normalized"))
+        }
 
     private data class DnsQuery(
         val qname: String, val payload: ByteArray,
