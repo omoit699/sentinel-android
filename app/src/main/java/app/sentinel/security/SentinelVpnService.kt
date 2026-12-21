@@ -27,11 +27,26 @@ class SentinelVpnService : VpnService() {
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
         if (running) return START_STICKY
         blocked = fetchBlocklist()
+        // This implementation is a DNS-only interceptor, not a general-purpose
+        // IP forwarder. Never install a default route: doing so blackholes all
+        // non-DNS traffic because dnsLoop intentionally handles only UDP/53.
+        val resolverAddress = runCatching {
+            InetAddress.getByName(SentinelStore.dnsResolver(this))
+        }.getOrNull()
+        if (resolverAddress !is java.net.Inet4Address) {
+            Log.e(TAG, "DNS-only VPN currently requires an IPv4 resolver; refusing unsafe tunnel")
+            stopSelf()
+            return START_NOT_STICKY
+        }
+        val resolverIp = resolverAddress.hostAddress ?: run {
+            stopSelf()
+            return START_NOT_STICKY
+        }
         val builder = Builder()
-            .setSession("Sentinel Security")
+            .setSession("Sentinel Security (DNS filtering only)")
             .addAddress(TUN_ADDR, 32)
-            .addRoute("0.0.0.0", 0)
-            .addDnsServer(SentinelStore.dnsResolver(this))
+            .addRoute(resolverIp, 32)
+            .addDnsServer(resolverIp)
             .setBlocking(false)
         tun = builder.establish()
         if (tun == null) {
@@ -63,12 +78,11 @@ class SentinelVpnService : VpnService() {
         return local + remote // remote wins on conflict; union covers offline
     }
 
-    /** DNS proxy over the tun interface: intercept IPv4/UDP dst-port-53
-     *  packets, NXDOMAIN blocklisted names locally, forward everything
-     *  else to the configured resolver through a protect()ed socket so
-     *  the forwarded traffic bypasses the tunnel (no loop). Non-DNS
-     *  traffic is still dropped at tun — general IP forwarding is
-     *  Phase-B; DNS correctness is what keeps connectivity alive. */
+    /** DNS-only proxy over the resolver's IPv4 /32 route.
+     *  This deliberately does not claim to forward arbitrary IP traffic,
+     *  TCP DNS, IPv6 DNS, or DoH. The VPN builder therefore MUST NOT add a
+     *  default route; only traffic addressed to the configured IPv4 resolver
+     *  is directed here. UDP/53 is answered locally or forwarded via protect(). */
     private fun dnsLoop() {
         val input = FileInputStream(tun!!.fileDescriptor)
         val output = FileOutputStream(tun!!.fileDescriptor)
