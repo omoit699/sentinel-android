@@ -30,6 +30,8 @@ jobs:
           test -n "$SDKM"
           yes | "$SDKM" --licenses >/dev/null 2>&1 || true
           "$SDKM" "platforms;android-34" "build-tools;34.0.0"
+      - name: Run unit tests
+        run: bash ./gradlew --no-daemon testDebugUnitTest
       - name: Build debug APK
         run: bash ./gradlew --no-daemon assembleDebug
       - name: Verify APK package metadata
