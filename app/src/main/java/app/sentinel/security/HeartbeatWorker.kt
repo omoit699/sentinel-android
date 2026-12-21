@@ -19,6 +19,10 @@ import java.util.concurrent.TimeUnit
 class HeartbeatWorker(ctx: Context, params: WorkerParameters) : CoroutineWorker(ctx, params) {
 
     override suspend fun doWork(): Result {
+        // The foreground service owns the 60-second heartbeat while alive.
+        // WorkManager is only a fallback after Android stops that service;
+        // running both creates token-rotation and spool-order races.
+        if (SentinelHeartbeatService.isRunning) return Result.success()
         val deviceId = SentinelStore.deviceId(applicationContext) ?: return Result.success()
         val payload = JSONObject()
             .put("deviceId", deviceId)
