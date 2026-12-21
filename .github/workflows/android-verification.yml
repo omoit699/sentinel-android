@@ -26,5 +26,7 @@ jobs:
       - uses: gradle/actions/setup-gradle@v4
       - name: Check patch whitespace
         run: git diff --check
+      - name: Run unit tests
+        run: bash ./gradlew --no-daemon testDebugUnitTest
       - name: Build debug APK
         run: bash ./gradlew --no-daemon assembleDebug
