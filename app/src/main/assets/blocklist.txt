@@ -1,7 +1,5 @@
-# Sentinel bundled threat-intel snapshot — offline DNS blocklist seed.
-# Format: one domain per line (# comments ok). Refreshed from the
-# backend blocklist endpoint when online; DNS filtering must work from
-# this snapshot with zero connectivity.
-# Seed domains are placeholders pending the first live blocklist export.
-malware.example.invalid
-phish.example.invalid
+# No static threat indicators are bundled in this build.
+# The application must obtain authenticated threat intelligence from the
+# Sentinel backend and verify its signature before enforcing it.
+# An empty local seed is intentionally fail-open: it avoids presenting
+# placeholder/example domains as real threat protection.
