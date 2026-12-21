@@ -13,6 +13,7 @@ object AdShieldEngine {
         val customBlock: Set<String>,
         val intel: Map<String, String>, // domain -> category
         val paused: Boolean,
+        val disabledCategories: Set<String> = emptySet(),
     )
 
     private var cached: Loaded? = null
@@ -31,6 +32,9 @@ object AdShieldEngine {
         val customBlock = pol.optJSONArray("customBlocklist")?.let { a ->
             (0 until a.length()).map { a.getString(it).lowercase() }.toSet()
         } ?: emptySet()
+        val disabledCategories = pol.optJSONObject("categories")?.let { categories ->
+            categories.keys().asSequence().filter { !categories.optBoolean(it, true) }.toSet()
+        } ?: emptySet()
 
         val intel = mutableMapOf<String, String>()
         runCatching {
@@ -41,7 +45,7 @@ object AdShieldEngine {
                 intel[e.getString("domain").lowercase()] = e.optString("category", "unknown")
             }
         }
-        return Loaded(enabled, allow, customBlock, intel, paused).also { cached = it }
+        return Loaded(enabled, allow, customBlock, intel, paused, disabledCategories).also { cached = it }
     }
 
     fun current(): Loaded? = cached
@@ -57,10 +61,11 @@ object AdShieldEngine {
         if (!isValidDomain(d)) return null
         if (matchesDomainRule(d, l.allow)) return "allow"
         if (matchesDomainRule(d, l.customBlock)) return "custom"
-        return l.intel.entries
+        val category = l.intel.entries
             .filter { (rule, _) -> domainMatches(d, rule) }
             .maxByOrNull { (rule, _) -> rule.length }
             ?.value
+        return category?.takeUnless { it in l.disabledCategories }
     }
 
     private fun matchesDomainRule(domain: String, rules: Set<String>): Boolean =
