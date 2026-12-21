@@ -40,7 +40,7 @@ android {
     kotlinOptions { jvmTarget = "17" }
     buildFeatures { viewBinding = true; buildConfig = true }
     defaultConfig {
-        buildConfigField("String", "SENTINEL_CERT_SHA256", "\"${System.getenv("SENTINEL_CERT_SHA256") ?: ""}\"")
+        buildConfigField("String", "SENTINEL_CERT_SHA256", "\"${System.getenv("SENTINEL_CERT_SHA256")?.replace(":", "")?.trim()?.lowercase() ?: ""}\"")
     }
 }
 
