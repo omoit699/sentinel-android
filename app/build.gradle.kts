@@ -11,8 +11,10 @@ android {
         applicationId = "app.sentinel.security"
         minSdk = 26
         targetSdk = 34
-        versionCode = 1
-        versionName = "0.1.0"
+        // v0.1.1 is the first hardening update after the published v0.1.0.
+        // Never reuse versionCode: Android update flows require monotonic versions.
+        versionCode = 2
+        versionName = "0.1.1"
     }
 
     signingConfigs {
