@@ -70,8 +70,7 @@ object AdShieldEngine {
             val e = entries.getJSONObject(i)
             "${e.optString("domain")}|${e.optString("category")}"
         }.sorted()
-        val canon = lines.joinToString("
-")
+        val canon = lines.joinToString("\n")
         val keyBytes = android.util.Base64.decode(publicKeyB64, android.util.Base64.DEFAULT)
         val pub = java.security.KeyFactory.getInstance("Ed25519")
             .generatePublic(java.security.spec.X509EncodedKeySpec(keyBytes))
