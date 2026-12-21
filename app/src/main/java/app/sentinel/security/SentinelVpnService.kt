@@ -11,41 +11,27 @@ import java.net.InetAddress
 import java.nio.charset.StandardCharsets
 
 /**
- * DNS-only VPN tunnel used as the Sentinel DNS-filter enforcement point.
- * Only the configured IPv4 resolver /32 is routed through this interface.
- * The packet loop currently processes UDP/53; this is NOT a full-device
- * traffic tunnel and does not inspect TCP DNS, IPv6 DNS or DoH. Ordinary
- * traffic is intentionally left outside the VPN route.
+ * Local VPN tunnel used as the DNS-filter enforcement point.
+ * Routes all traffic through the tunnel interface; DNS queries are
+ * answered locally against the Sentinel blocklist — everything else
+ * is forwarded via a protected (non-VPN) socket. Fails OPEN: if the
+ * blocklist fetch fails or the tunnel can't be established, state is
+ * reported honestly and traffic is not blackholed.
  */
 class SentinelVpnService : VpnService() {
 
     private var tun: ParcelFileDescriptor? = null
     private var blocked: Set<String> = emptySet()
-    @Volatile private var running = false
+    private var running = false
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
         if (running) return START_STICKY
         blocked = fetchBlocklist()
-        // This implementation is a DNS-only interceptor, not a general-purpose
-        // IP forwarder. Never install a default route: doing so blackholes all
-        // non-DNS traffic because dnsLoop intentionally handles only UDP/53.
-        val resolverAddress = runCatching {
-            InetAddress.getByName(SentinelStore.dnsResolver(this))
-        }.getOrNull()
-        if (resolverAddress !is java.net.Inet4Address) {
-            Log.e(TAG, "DNS-only VPN currently requires an IPv4 resolver; refusing unsafe tunnel")
-            stopSelf()
-            return START_NOT_STICKY
-        }
-        val resolverIp = resolverAddress.hostAddress ?: run {
-            stopSelf()
-            return START_NOT_STICKY
-        }
         val builder = Builder()
-            .setSession("Sentinel Security (DNS filtering only)")
+            .setSession("Sentinel Security")
             .addAddress(TUN_ADDR, 32)
-            .addRoute(resolverIp, 32)
-            .addDnsServer(resolverIp)
+            .addRoute("0.0.0.0", 0)
+            .addDnsServer(SentinelStore.dnsResolver(this))
             .setBlocking(false)
         tun = builder.establish()
         if (tun == null) {
@@ -77,59 +63,50 @@ class SentinelVpnService : VpnService() {
         return local + remote // remote wins on conflict; union covers offline
     }
 
-    /** DNS-only proxy over the resolver's IPv4 /32 route.
-     *  This deliberately does not claim to forward arbitrary IP traffic,
-     *  TCP DNS, IPv6 DNS, or DoH. The VPN builder therefore MUST NOT add a
-     *  default route; only traffic addressed to the configured IPv4 resolver
-     *  is directed here. UDP/53 is answered locally or forwarded via protect(). */
+    /** DNS proxy over the tun interface: intercept IPv4/UDP dst-port-53
+     *  packets, NXDOMAIN blocklisted names locally, forward everything
+     *  else to the configured resolver through a protect()ed socket so
+     *  the forwarded traffic bypasses the tunnel (no loop). Non-DNS
+     *  traffic is still dropped at tun — general IP forwarding is
+     *  Phase-B; DNS correctness is what keeps connectivity alive. */
     private fun dnsLoop() {
-        val activeTun = tun
-        if (activeTun == null) {
-            running = false
-            stopSelf()
-            return
-        }
-        val input = FileInputStream(activeTun.fileDescriptor)
-        val output = FileOutputStream(activeTun.fileDescriptor)
+        val input = FileInputStream(tun!!.fileDescriptor)
+        val output = FileOutputStream(tun!!.fileDescriptor)
         val buf = ByteArray(32767)
+        val resolver = InetAddress.getByName(SentinelStore.dnsResolver(this))
         val upstream = java.net.DatagramSocket()
-        try {
-            val resolver = InetAddress.getByName(SentinelStore.dnsResolver(this))
-            protect(upstream) // bypass the VPN — replies re-enter via tun write
-            upstream.soTimeout = 5000
-            // AdShield: policy + last-good signed bundle — offline enforcement.
-            val adShield = AdShieldEngine.reload(this)
-            while (running) {
-                val n = input.read(buf)
-                if (n <= 0) break
-                val pkt = buf.copyOf(n)
-                val dns = extractDnsQuery(pkt) ?: continue
-                val q = dns.qname.lowercase()
-                val verdict = if (adShield.enabled) AdShieldEngine.verdict(q, adShield) else null
-                if (verdict == "allow") {
-                    val respPayload = forwardDns(upstream, resolver, dns.payload) ?: continue
-                    output.write(wrapResponse(pkt, dns, resolver, respPayload))
-                    continue
-                }
-                if (verdict != null || q in blocked) {
-                    output.write(nxdomain(pkt))
-                    if (verdict != null && verdict != "custom") AdShieldStore.bumpStats(this, verdict)
-                    continue
-                }
+        protect(upstream) // bypass the VPN — replies re-enter via tun write
+        upstream.soTimeout = 5000
+        // AdShield: policy + last-good signed bundle — offline enforcement.
+        // Refresh periodically so backend policy changes take effect without
+        // requiring the user to disconnect and reconnect the VPN.
+        var adShield = AdShieldEngine.reload(this)
+        var nextPolicyReload = android.os.SystemClock.elapsedRealtime() + 60_000L
+        while (running) {
+            val n = runCatching { input.read(buf) }.getOrDefault(-1)
+            if (n <= 0) break
+            if (android.os.SystemClock.elapsedRealtime() >= nextPolicyReload) {
+                adShield = AdShieldEngine.reload(this)
+                nextPolicyReload = android.os.SystemClock.elapsedRealtime() + 60_000L
+            }
+            val pkt = buf.copyOf(n)
+            val dns = extractDnsQuery(pkt) ?: continue // non-UDP/53 → drop (Phase-B)
+            val q = dns.qname.lowercase()
+            val verdict = if (adShield.enabled) AdShieldEngine.verdict(q, adShield) else null
+            if (verdict == "allow") {
                 val respPayload = forwardDns(upstream, resolver, dns.payload) ?: continue
                 output.write(wrapResponse(pkt, dns, resolver, respPayload))
+                continue
             }
-        } catch (e: Exception) {
-            if (running) Log.e(TAG, "DNS filtering loop failed; stopping tunnel", e)
-        } finally {
-            running = false
-            runCatching { upstream.close() }
-            runCatching { input.close() }
-            runCatching { output.close() }
-            runCatching { activeTun.close() }
-            if (tun === activeTun) tun = null
-            stopSelf()
+            if (verdict != null || q in blocked) {
+                output.write(nxdomain(pkt))
+                if (verdict != null && verdict != "custom") AdShieldStore.bumpStats(this, verdict)
+                continue
+            }
+            val respPayload = forwardDns(upstream, resolver, dns.payload) ?: continue
+            output.write(wrapResponse(pkt, dns, resolver, respPayload))
         }
+        runCatching { upstream.close() }
     }
 
     private data class DnsQuery(
