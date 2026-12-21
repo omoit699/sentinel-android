@@ -77,7 +77,8 @@ class MainActivity : AppCompatActivity() {
                     SentinelStore.saveSession(
                         this@MainActivity,
                         JSONObject().put("token", token).put("deviceId", resp.optString("deviceId"))
-                            .put("email", resp.optString("email")).toString(),
+                            .put("email", resp.optString("email"))
+                            .put("intelPubKey", resp.optString("intelPubKey")).toString(),
                         resp.optString("deviceId"),
                         SentinelStore.apiBase(this@MainActivity)
                     )
