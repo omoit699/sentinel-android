@@ -24,6 +24,7 @@ keytool -list -v -keystore sentinel-release.jks -alias sentinel \
 
 - `SENTINEL_KEYSTORE_B64` — `base64 -w0 sentinel-release.jks`
 - `SENTINEL_KEYSTORE_PASSWORD`, `SENTINEL_KEY_PASSWORD`, `SENTINEL_KEY_ALIAS`
+- `SENTINEL_ANDROID_CERT_SHA256` — colon-free or colon-separated SHA-256 certificate fingerprint of the already-published v0.1.0 APK. The release workflow refuses to build/publish an update unless the new APK signer matches this exact fingerprint. Never set this from a newly generated key.
 
 `.github/workflows/release.yml` builds + signs + `apksigner verify` +
 SHA-256 on `v*` tags. Never commit the keystore or passwords.

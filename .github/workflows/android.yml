@@ -30,6 +30,8 @@ jobs:
           test -n "$SDKM"
           yes | "$SDKM" --licenses >/dev/null 2>&1 || true
           "$SDKM" "platforms;android-34" "build-tools;34.0.0"
+      - name: Run unit tests
+        run: bash ./gradlew --no-daemon testDebugUnitTest
       - name: Build debug APK
         run: bash ./gradlew --no-daemon assembleDebug
       - name: Verify APK package metadata
@@ -40,6 +42,11 @@ jobs:
           "$AAPT" dump badging "$APK" | tee apk-badging.txt
           grep -q "package: name='app.sentinel.security'" apk-badging.txt
           grep -q "sdkVersion:'26'" apk-badging.txt
+      - name: Enable KVM for Android emulator
+        run: |
+          echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm4all.rules
+          sudo udevadm control --reload-rules
+          sudo udevadm trigger --name-match=kvm
       - name: Install and launch APK on Android emulator
         uses: reactivecircus/android-emulator-runner@v2
         with:
@@ -47,6 +54,9 @@ jobs:
           target: google_apis
           arch: x86_64
           profile: pixel_2
+          emulator-boot-timeout: 900
+          emulator-options: -no-window -gpu swiftshader_indirect -noaudio -no-boot-anim -camera-back none
+          disable-animations: true
           script: |
             adb install -r app/build/outputs/apk/debug/app-debug.apk
             adb shell pm path app.sentinel.security

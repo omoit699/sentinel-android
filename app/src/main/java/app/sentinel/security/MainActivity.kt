@@ -43,8 +43,11 @@ class MainActivity : AppCompatActivity() {
 
     private fun refreshStatus() {
         val enrolled = SentinelStore.sessionJson(this) != null
+        val vpnActive = SentinelStore.isVpnActive(this)
         status.text = if (enrolled) {
-            "Enrolled — device ${SentinelStore.deviceId(this) ?: "?"}\nHeartbeat service: active"
+            "Enrolled — device ${SentinelStore.deviceId(this) ?: "?"}\n" +
+                "Heartbeat service: ${if (SentinelHeartbeatService.isRunning) "running" else "not running"}\n" +
+                "DNS guard: ${if (vpnActive) "VPN connected" else "not active"}"
         } else {
             "Not enrolled — enter the 6-digit pairing code from Sentinel Hub."
         }
@@ -70,7 +73,8 @@ class MainActivity : AppCompatActivity() {
                     SentinelStore.saveSession(
                         this@MainActivity,
                         JSONObject().put("token", token).put("deviceId", resp.optString("deviceId"))
-                            .put("email", resp.optString("email")).toString(),
+                            .put("email", resp.optString("email"))
+                            .put("intelPubKey", resp.optString("intelPubKey")).toString(),
                         resp.optString("deviceId"),
                         SentinelStore.apiBase(this@MainActivity)
                     )
@@ -106,8 +110,17 @@ class MainActivity : AppCompatActivity() {
             if (apk == null) {
                 status.text = "Update verification failed — keeping current install."; return@launch
             }
-            UpdateChecker.promptInstall(this@MainActivity, apk)
-            status.text = "Confirm the install in the system prompt."
+            val opened = runCatching {
+                UpdateChecker.promptInstall(this@MainActivity, apk)
+            }.getOrElse {
+                status.text = "Could not open Android's installer. Check install permissions and try again."
+                return@launch
+            }
+            status.text = if (opened) {
+                "Confirm the Sentinel update in Android's installer."
+            } else {
+                "Allow installs from Sentinel in Android settings, return here, and check for the update again."
+            }
         }
     }
 

@@ -11,8 +11,10 @@ android {
         applicationId = "app.sentinel.security"
         minSdk = 26
         targetSdk = 34
-        versionCode = 1
-        versionName = "0.1.0"
+        // v0.1.1 is the first hardening update after the published v0.1.0.
+        // Never reuse versionCode: Android update flows require monotonic versions.
+        versionCode = 2
+        versionName = "0.1.1"
     }
 
     signingConfigs {
@@ -38,7 +40,7 @@ android {
     kotlinOptions { jvmTarget = "17" }
     buildFeatures { viewBinding = true; buildConfig = true }
     defaultConfig {
-        buildConfigField("String", "SENTINEL_CERT_SHA256", "\"${System.getenv("SENTINEL_CERT_SHA256") ?: ""}\"")
+        buildConfigField("String", "SENTINEL_CERT_SHA256", "\"${System.getenv("SENTINEL_CERT_SHA256")?.replace(":", "")?.trim()?.lowercase() ?: ""}\"")
     }
 }
 
@@ -49,4 +51,9 @@ dependencies {
     implementation("androidx.security:security-crypto:1.1.0-alpha06")
     implementation("org.jetbrains.kotlinx:kotlinx-coroutines-android:1.8.1")
     implementation("androidx.work:work-runtime-ktx:2.9.1")
+    // Ed25519 verification is required on minSdk 26 devices as well as newer Android releases.
+    implementation("org.bouncycastle:bcprov-jdk18on:1.80")
+
+    testImplementation("junit:junit:4.13.2")
+    testImplementation("org.json:json:20240303")
 }

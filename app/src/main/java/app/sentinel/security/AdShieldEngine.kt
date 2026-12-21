@@ -2,9 +2,6 @@ package app.sentinel.security
 
 import android.content.Context
 import org.json.JSONObject
-import java.security.MessageDigest
-import javax.crypto.Mac
-import javax.crypto.spec.SecretKeySpec
 
 /** Loads policy + signed intel bundle into lookup sets.
  *  DNS-layer only — HTTPS in-content ads are NOT blockable here. */
@@ -16,6 +13,7 @@ object AdShieldEngine {
         val customBlock: Set<String>,
         val intel: Map<String, String>, // domain -> category
         val paused: Boolean,
+        val disabledCategories: Set<String> = emptySet(),
     )
 
     private var cached: Loaded? = null
@@ -34,6 +32,9 @@ object AdShieldEngine {
         val customBlock = pol.optJSONArray("customBlocklist")?.let { a ->
             (0 until a.length()).map { a.getString(it).lowercase() }.toSet()
         } ?: emptySet()
+        val disabledCategories = pol.optJSONObject("categories")?.let { categories ->
+            categories.keys().asSequence().filter { !categories.optBoolean(it, true) }.toSet()
+        } ?: emptySet()
 
         val intel = mutableMapOf<String, String>()
         runCatching {
@@ -44,17 +45,45 @@ object AdShieldEngine {
                 intel[e.getString("domain").lowercase()] = e.optString("category", "unknown")
             }
         }
-        return Loaded(enabled, allow, customBlock, intel, paused).also { cached = it }
+        return Loaded(enabled, allow, customBlock, intel, paused, disabledCategories).also { cached = it }
     }
 
     fun current(): Loaded? = cached
 
     /** Returns 'allow' | 'custom' | category | null (forward). */
+    /**
+     * Match a queried host against an exact domain or one of its parent
+     * domains. A dot boundary is required so unrelated suffixes cannot
+     * match. Allow rules take precedence over block rules.
+     */
     fun verdict(domain: String, l: Loaded): String? {
-        val d = domain.lowercase()
-        if (d in l.allow) return "allow"
-        if (d in l.customBlock) return "custom"
-        return l.intel[d] // category string or null
+        val d = domain.trim().lowercase().trimEnd('.')
+        if (!isValidDomain(d)) return null
+        if (matchesDomainRule(d, l.allow)) return "allow"
+        if (matchesDomainRule(d, l.customBlock)) return "custom"
+        val category = l.intel.entries
+            .filter { (rule, _) -> domainMatches(d, rule) }
+            .maxByOrNull { (rule, _) -> rule.length }
+            ?.value
+        return category?.takeUnless { it in l.disabledCategories }
+    }
+
+    private fun matchesDomainRule(domain: String, rules: Set<String>): Boolean =
+        rules.any { domainMatches(domain, it) }
+
+    private fun domainMatches(domain: String, rule: String): Boolean {
+        val normalized = rule.trim().lowercase().trimEnd('.')
+        return normalized.isNotEmpty() &&
+            (domain == normalized || domain.endsWith(".$normalized"))
+    }
+
+    private fun isValidDomain(domain: String): Boolean {
+        if (domain.isEmpty() || domain.length > 253) return false
+        return domain.split('.').all { label ->
+            label.isNotEmpty() && label.length <= 63 &&
+                label.first().isLetterOrDigit() && label.last().isLetterOrDigit() &&
+                label.all { it.isLetterOrDigit() || it == '-' }
+        }
     }
 
     /** Wave-138: verify canonSigEd25519 over the canonical
@@ -71,24 +100,18 @@ object AdShieldEngine {
             "${e.optString("domain")}|${e.optString("category")}"
         }.sorted()
         val canon = lines.joinToString("\n")
-        val keyBytes = android.util.Base64.decode(publicKeyB64, android.util.Base64.DEFAULT)
-        val pub = java.security.KeyFactory.getInstance("Ed25519")
+        val keyBytes = java.util.Base64.getDecoder().decode(publicKeyB64)
+        val provider = java.security.Security.getProvider("BC")
+            ?: org.bouncycastle.jce.provider.BouncyCastleProvider().also {
+                java.security.Security.addProvider(it)
+            }
+        val pub = java.security.KeyFactory.getInstance("Ed25519", provider)
             .generatePublic(java.security.spec.X509EncodedKeySpec(keyBytes))
-        val verifier = java.security.Signature.getInstance("Ed25519")
+        val verifier = java.security.Signature.getInstance("Ed25519", provider)
         verifier.initVerify(pub)
         verifier.update(canon.toByteArray(Charsets.UTF_8))
-        verifier.verify(android.util.Base64.decode(sigB64, android.util.Base64.DEFAULT))
+        verifier.verify(java.util.Base64.getDecoder().decode(sigB64))
     }.getOrDefault(false)
 
-    /** Verify bundle HMAC before trusting it (called by sync worker). */
-    fun verifySignature(bundleJson: String, secret: String): Boolean = runCatching {
-        val j = JSONObject(bundleJson)
-        val sig = j.optString("signature")
-        j.remove("signature")
-        val payload = j.toString()
-        val mac = Mac.getInstance("HmacSHA256")
-        mac.init(SecretKeySpec(secret.toByteArray(), "HmacSHA256"))
-        val expected = mac.doFinal(payload.toByteArray()).joinToString("") { "%02x".format(it) }
-        MessageDigest.isEqual(expected.toByteArray(), sig.toByteArray())
-    }.getOrDefault(false)
+
 }

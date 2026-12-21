@@ -17,6 +17,11 @@ object SentinelStore {
     private const val KEY_DNS_RESOLVER = "dns_resolver"
     private const val KEY_AGENT_TOKEN = "agent_token"      // agt_… (daemon re-login)
     private const val KEY_LOCAL_BRIDGE = "local_bridge_token"
+    private const val KEY_VPN_ACTIVE = "vpn_active"
+
+    // Shared process lock prevents the foreground service and WorkManager
+    // fallback from racing heartbeat token rotation or the offline spool.
+    val heartbeatLock = Any()
 
     private fun prefs(ctx: Context): SharedPreferences {
         val key = MasterKey.Builder(ctx)
@@ -56,6 +61,19 @@ object SentinelStore {
     fun localBridgeToken(ctx: Context): String? = prefs(ctx).getString(KEY_LOCAL_BRIDGE, null)
     fun setLocalBridgeToken(ctx: Context, token: String?) {
         prefs(ctx).edit().putString(KEY_LOCAL_BRIDGE, token).apply()
+    }
+
+    fun setVpnActive(ctx: Context, active: Boolean) {
+        prefs(ctx).edit().putBoolean(KEY_VPN_ACTIVE, active).apply()
+    }
+
+    fun isVpnActive(ctx: Context): Boolean {
+        if (!prefs(ctx).getBoolean(KEY_VPN_ACTIVE, false)) return false
+        val cm = ctx.getSystemService(Context.CONNECTIVITY_SERVICE) as android.net.ConnectivityManager
+        return cm.allNetworks.any { network ->
+            cm.getNetworkCapabilities(network)
+                ?.hasTransport(android.net.NetworkCapabilities.TRANSPORT_VPN) == true
+        }
     }
 
     fun clear(ctx: Context) {
