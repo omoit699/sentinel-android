@@ -11,26 +11,22 @@ import java.io.File
 import java.util.concurrent.TimeUnit
 
 /**
- * WorkManager fallback heartbeat — 15min periodic floor (Android minimum)
- * keeps beats alive when the foreground service is killed by the OS.
- * The foreground service remains the primary 60s loop; this worker only
- * guarantees liveness, it does not replace it.
+ * WorkManager fallback heartbeat — 15min periodic floor (Android minimum).
+ * The foreground service owns the 60s loop while alive. A shared process lock
+ * serializes this fallback with the service so tokens and spool order cannot race.
  */
 class HeartbeatWorker(ctx: Context, params: WorkerParameters) : CoroutineWorker(ctx, params) {
 
-    override suspend fun doWork(): Result {
-        // The foreground service owns the 60-second heartbeat while alive.
-        // WorkManager is only a fallback after Android stops that service;
-        // running both creates token-rotation and spool-order races.
-        if (SentinelHeartbeatService.isRunning) return Result.success()
-        val deviceId = SentinelStore.deviceId(applicationContext) ?: return Result.success()
+    override suspend fun doWork(): Result = synchronized(SentinelStore.heartbeatLock) {
+        if (SentinelHeartbeatService.isRunning) return@synchronized Result.success()
+        val deviceId = SentinelStore.deviceId(applicationContext) ?: return@synchronized Result.success()
         val payload = JSONObject()
             .put("deviceId", deviceId)
             .put("os", "android")
             .put("osVersion", android.os.Build.VERSION.RELEASE)
             .put("securityPatch", android.os.Build.VERSION.SECURITY_PATCH)
             .put("uptimeSec", android.os.SystemClock.elapsedRealtime() / 1000)
-            .put("vpnActive", false)
+            .put("vpnActive", SentinelStore.isVpnActive(applicationContext))
             .put("timestamp", System.currentTimeMillis())
         SentinelStore.localBridgeToken(applicationContext)
             ?.let { payload.put("localBridgeToken", it) }
@@ -39,12 +35,12 @@ class HeartbeatWorker(ctx: Context, params: WorkerParameters) : CoroutineWorker(
         }.getOrNull()
         if (resp == null || resp.optInt("__http") != 200) {
             spool(payload.toString())
-            return Result.retry()
+            return@synchronized Result.retry()
         }
         resp.optString("nextLocalBridgeToken").takeIf { it.isNotEmpty() }
             ?.let { SentinelStore.setLocalBridgeToken(applicationContext, it) }
         drainSpool()
-        return Result.success()
+        Result.success()
     }
 
     private fun spool(line: String) {
@@ -59,11 +55,23 @@ class HeartbeatWorker(ctx: Context, params: WorkerParameters) : CoroutineWorker(
         if (!f.exists() || f.length() == 0L) return
         val lines = f.readLines().filter { it.isNotBlank() }
         var idx = 0
+        var token = SentinelStore.localBridgeToken(applicationContext)
         while (idx < lines.size) {
+            val payload = try {
+                JSONObject(lines[idx])
+            } catch (_: Exception) {
+                idx++
+                continue
+            }
+            token?.let { payload.put("localBridgeToken", it) }
             val resp = runCatching {
-                ApiClient.heartbeat(applicationContext, JSONObject(lines[idx]))
+                ApiClient.heartbeat(applicationContext, payload)
             }.getOrNull() ?: break
             if (resp.optInt("__http") != 200) break
+            resp.optString("nextLocalBridgeToken").takeIf { it.isNotEmpty() }?.let {
+                token = it
+                SentinelStore.setLocalBridgeToken(applicationContext, it)
+            }
             idx++
         }
         if (idx > 0) {
