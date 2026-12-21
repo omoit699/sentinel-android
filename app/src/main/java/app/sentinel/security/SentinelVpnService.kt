@@ -11,12 +11,11 @@ import java.net.InetAddress
 import java.nio.charset.StandardCharsets
 
 /**
- * Local VPN tunnel used as the DNS-filter enforcement point.
- * Routes all traffic through the tunnel interface; DNS queries are
- * answered locally against the Sentinel blocklist — everything else
- * is forwarded via a protected (non-VPN) socket. Fails OPEN: if the
- * blocklist fetch fails or the tunnel can't be established, state is
- * reported honestly and traffic is not blackholed.
+ * DNS-only VPN tunnel used as the Sentinel DNS-filter enforcement point.
+ * Only the configured IPv4 resolver /32 is routed through this interface.
+ * The packet loop currently processes UDP/53; this is NOT a full-device
+ * traffic tunnel and does not inspect TCP DNS, IPv6 DNS or DoH. Ordinary
+ * traffic is intentionally left outside the VPN route.
  */
 class SentinelVpnService : VpnService() {
 
