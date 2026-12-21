@@ -20,7 +20,7 @@ class BootReceiver : BroadcastReceiver() {
         val alwaysOn = runCatching {
             android.provider.Settings.Secure.getString(
                 context.contentResolver,
-                android.provider.Settings.Secure.ALWAYS_ON_VPN_APP
+                "always_on_vpn_app"
             ) == context.packageName
         }.getOrDefault(false)
         if (alwaysOn) {
