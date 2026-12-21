@@ -21,7 +21,7 @@ class SentinelVpnService : VpnService() {
 
     private var tun: ParcelFileDescriptor? = null
     private var blocked: Set<String> = emptySet()
-    private var running = false
+    @Volatile private var running = false
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
         if (running) return START_STICKY
@@ -83,36 +83,53 @@ class SentinelVpnService : VpnService() {
      *  default route; only traffic addressed to the configured IPv4 resolver
      *  is directed here. UDP/53 is answered locally or forwarded via protect(). */
     private fun dnsLoop() {
-        val input = FileInputStream(tun!!.fileDescriptor)
-        val output = FileOutputStream(tun!!.fileDescriptor)
+        val activeTun = tun
+        if (activeTun == null) {
+            running = false
+            stopSelf()
+            return
+        }
+        val input = FileInputStream(activeTun.fileDescriptor)
+        val output = FileOutputStream(activeTun.fileDescriptor)
         val buf = ByteArray(32767)
-        val resolver = InetAddress.getByName(SentinelStore.dnsResolver(this))
         val upstream = java.net.DatagramSocket()
-        protect(upstream) // bypass the VPN — replies re-enter via tun write
-        upstream.soTimeout = 5000
-        // AdShield: policy + last-good signed bundle — offline enforcement.
-        val adShield = AdShieldEngine.reload(this)
-        while (running) {
-            val n = runCatching { input.read(buf) }.getOrDefault(-1)
-            if (n <= 0) break
-            val pkt = buf.copyOf(n)
-            val dns = extractDnsQuery(pkt) ?: continue // non-UDP/53 → drop (Phase-B)
-            val q = dns.qname.lowercase()
-            val verdict = if (adShield.enabled) AdShieldEngine.verdict(q, adShield) else null
-            if (verdict == "allow") {
+        try {
+            val resolver = InetAddress.getByName(SentinelStore.dnsResolver(this))
+            protect(upstream) // bypass the VPN — replies re-enter via tun write
+            upstream.soTimeout = 5000
+            // AdShield: policy + last-good signed bundle — offline enforcement.
+            val adShield = AdShieldEngine.reload(this)
+            while (running) {
+                val n = input.read(buf)
+                if (n <= 0) break
+                val pkt = buf.copyOf(n)
+                val dns = extractDnsQuery(pkt) ?: continue
+                val q = dns.qname.lowercase()
+                val verdict = if (adShield.enabled) AdShieldEngine.verdict(q, adShield) else null
+                if (verdict == "allow") {
+                    val respPayload = forwardDns(upstream, resolver, dns.payload) ?: continue
+                    output.write(wrapResponse(pkt, dns, resolver, respPayload))
+                    continue
+                }
+                if (verdict != null || q in blocked) {
+                    output.write(nxdomain(pkt))
+                    if (verdict != null && verdict != "custom") AdShieldStore.bumpStats(this, verdict)
+                    continue
+                }
                 val respPayload = forwardDns(upstream, resolver, dns.payload) ?: continue
                 output.write(wrapResponse(pkt, dns, resolver, respPayload))
-                continue
             }
-            if (verdict != null || q in blocked) {
-                output.write(nxdomain(pkt))
-                if (verdict != null && verdict != "custom") AdShieldStore.bumpStats(this, verdict)
-                continue
-            }
-            val respPayload = forwardDns(upstream, resolver, dns.payload) ?: continue
-            output.write(wrapResponse(pkt, dns, resolver, respPayload))
+        } catch (e: Exception) {
+            if (running) Log.e(TAG, "DNS filtering loop failed; stopping tunnel", e)
+        } finally {
+            running = false
+            runCatching { upstream.close() }
+            runCatching { input.close() }
+            runCatching { output.close() }
+            runCatching { activeTun.close() }
+            if (tun === activeTun) tun = null
+            stopSelf()
         }
-        runCatching { upstream.close() }
     }
 
     private data class DnsQuery(
