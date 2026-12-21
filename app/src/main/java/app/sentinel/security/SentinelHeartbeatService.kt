@@ -16,6 +16,7 @@ import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.Job
 import org.json.JSONObject
 import java.io.File
 
@@ -30,9 +31,11 @@ class SentinelHeartbeatService : Service() {
 
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
     private var localBridgeToken: String? = null
+    private var heartbeatJob: Job? = null
 
     override fun onCreate() {
         super.onCreate()
+        isRunning = true
         localBridgeToken = SentinelStore.localBridgeToken(this)
     }
 
@@ -40,7 +43,9 @@ class SentinelHeartbeatService : Service() {
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
         startForegroundWithNotification()
-        scope.launch { heartbeatLoop() }
+        if (heartbeatJob?.isActive != true) {
+            heartbeatJob = scope.launch { heartbeatLoop() }
+        }
         return START_STICKY
     }
 
@@ -58,7 +63,7 @@ class SentinelHeartbeatService : Service() {
         val n = NotificationCompat.Builder(this, CHANNEL)
             .setSmallIcon(android.R.drawable.ic_lock_lock)
             .setContentTitle("Sentinel Security Guard")
-            .setContentText("Heartbeat active — device protected")
+            .setContentText("Device monitoring active — DNS guard status shown in app")
             .setContentIntent(pi)
             .setOngoing(true)
             .build()
@@ -70,9 +75,9 @@ class SentinelHeartbeatService : Service() {
     }
 
     private suspend fun heartbeatLoop() {
-        while (scope.isActive) {
+        while (kotlinx.coroutines.currentCoroutineContext().isActive) {
             runCatching { beat() }
-            runCatching { kotlinx.coroutines.runBlocking { AdShieldSync.sync(this@SentinelHeartbeatService) } }
+            runCatching { AdShieldSync.sync(this@SentinelHeartbeatService) }
             drainSpool()
             delay(60_000)
         }
@@ -150,12 +155,16 @@ class SentinelHeartbeatService : Service() {
     }
 
     override fun onDestroy() {
+        isRunning = false
+        heartbeatJob?.cancel()
         scope.coroutineContext[kotlinx.coroutines.Job]?.cancel()
         super.onDestroy()
     }
 
     companion object {
         const val CHANNEL = "sentinel_guard"
+        @Volatile var isRunning: Boolean = false
+            private set
         fun start(ctx: Context) {
             val i = Intent(ctx, SentinelHeartbeatService::class.java)
             if (Build.VERSION.SDK_INT >= 26) ctx.startForegroundService(i) else ctx.startService(i)
