@@ -31,17 +31,51 @@ object ApiClient {
         return JSONObject(if (text.isBlank()) "{}" else text).put("__http", code)
     }
 
-    /** Path B — first-run pairing: 6-digit code + owner email. */
-    fun enroll(ctx: Context, email: String, pairingCode: String): JSONObject =
-        post(ctx, "/api/v1/sentinel/auth/session", JSONObject()
-            .put("email", email.trim().lowercase())
-            .put("pairingCode", pairingCode.trim()), auth = false)
+    /** First-run pairing — POST /devices/pair-complete. The 6-digit code
+     *  IS the credential; returns the device agentToken ONCE (only its
+     *  hash is stored server-side) plus the one-time SOS lock code. */
+    fun pairComplete(ctx: Context, pairingCode: String, osPlatform: String = "android"): JSONObject =
+        post(ctx, "/api/v1/sentinel/devices/pair-complete", JSONObject()
+            .put("pairingCode", pairingCode.trim())
+            .put("osPlatform", osPlatform)
+            .put("deviceName", android.os.Build.MODEL ?: "Android device")
+            .put("osVersion", android.os.Build.VERSION.RELEASE ?: "")
+            .put("hardware", JSONObject()
+                .put("hardwareUuid", android.provider.Settings.Secure.getString(ctx.contentResolver, android.provider.Settings.Secure.ANDROID_ID) ?: "")
+                .put("model", android.os.Build.MODEL ?: ""),
+            ), auth = false)
 
-    /** 60s heartbeat — same payload shape as the desktop daemon. */
+    /** Sentinel-scoped session mint — POST /auth/session Path A. Requires
+     *  the paired deviceId + agentToken; returns the sentinel_session JWT
+     *  and the provisioned intelPubKey (Ed25519 intel verification). */
+    fun session(ctx: Context, deviceId: String, agentToken: String): JSONObject =
+        post(ctx, "/api/v1/sentinel/auth/session", JSONObject()
+            .put("deviceId", deviceId)
+            .put("agentToken", agentToken), auth = false)
+
+    /** 60s heartbeat — deviceId + agentToken in body (backend contract);
+     *  Bearer sentinel_session JWT is also accepted for fleet-scoped calls. */
     fun heartbeat(ctx: Context, payload: JSONObject): JSONObject =
         post(ctx, "/api/v1/sentinel/devices/heartbeat", payload)
 
-    /** Local blocklist seed for the VPN DNS filter. */
-    fun blocklist(ctx: Context): JSONObject =
-        post(ctx, "/api/v1/sentinel/blocklist/status", JSONObject(), auth = true)
+    /** Device intel feed — GET /devices/intel?deviceId=&agentToken=.
+     *  Returns the 24h signed indicator set (ip/fingerprint/domain) the
+     *  device is expected to enforce. Auth = per-device agent credentials. */
+    fun deviceIntel(ctx: Context): JSONObject {
+        val deviceId = SentinelStore.deviceId(ctx) ?: ""
+        val agentToken = SentinelStore.agentToken(ctx) ?: ""
+        val url = "${SentinelStore.apiBase(ctx)}/api/v1/sentinel/devices/intel" +
+            "?deviceId=${java.net.URLEncoder.encode(deviceId, "UTF-8")}" +
+            "&agentToken=${java.net.URLEncoder.encode(agentToken, "UTF-8")}"
+        val conn = URL(url).openConnection() as HttpURLConnection
+        conn.connectTimeout = 10000; conn.readTimeout = 15000
+        conn.setRequestProperty("X-App-ID", "studio")
+        val code = conn.responseCode
+        val text = runCatching {
+            (if (code in 200..299) conn.inputStream else conn.errorStream)
+                ?.bufferedReader()?.readText().orEmpty()
+        }.getOrDefault("")
+        conn.disconnect()
+        return JSONObject(if (text.isBlank()) "{}" else text).put("__http", code)
+    }
 }

@@ -7,8 +7,16 @@ import org.json.JSONObject
 import java.net.HttpURLConnection
 import java.net.URL
 
-/** Syncs AdShield policy + signed intel bundle on heartbeat cadence.
- *  Keeps last-good bundle on any failure; verifies HMAC before applying. */
+/** Syncs AdShield policy + signed intel delta on heartbeat cadence.
+ *  Trust contract (Wave-139):
+ *   - Ed25519 `canonSigEd25519` is REQUIRED and must verify against the
+ *     `intelPubKey` provisioned by /auth/session at enrollment.
+ *   - If the signature is absent OR invalid the bundle is REJECTED and
+ *     the last-known-good intel keeps enforcing — there is no HMAC
+ *     downgrade path on Android (the symmetric verify secret is never
+ *     provisioned to devices).
+ *   - Verified deltas MERGE into the stored set (entries upsert,
+ *     `removed[]` tombstones delete) — they never replace it. */
 object AdShieldSync {
 
     suspend fun sync(ctx: Context): Boolean = withContext(Dispatchers.IO) {
@@ -17,21 +25,20 @@ object AdShieldSync {
             get(ctx, "/api/v1/sentinel/adshield/policy")?.let {
                 it.optJSONObject("policy")?.let { p -> AdShieldStore.savePolicy(ctx, p.toString()) }
             }
-            // 2) intel delta — since=<last bundle version>
+            // 2) intel delta — since=<last merged bundle version>
             val since = runCatching {
                 JSONObject(AdShieldStore.bundleJson(ctx) ?: "{}").optLong("version", 0)
             }.getOrDefault(0)
-            val bundle = get(ctx, "/api/v1/sentinel/adshield/intel?since=$since") ?: return@runCatching false
-            val secret = sessionToken(ctx) ?: return@runCatching false
-            // Wave-138: prefer Ed25519 canon verify when the bundle carries
-            // canonSigEd25519 and an intelPubKey was provisioned at session
-            // time; fall back to the legacy bundle-HMAC during rollover.
+            val bundle = get(ctx, "/api/v1/sentinel/adshield/intel?since=$since")
+                ?: return@runCatching false
+            // Strict asymmetric verify — no downgrade.
             val session = runCatching { JSONObject(SentinelStore.sessionJson(ctx) ?: "{}") }.getOrNull()
             val intelPub = session?.optString("intelPubKey") ?: ""
-            val canonOk = intelPub.isNotEmpty() && bundle.optString("canonSigEd25519").isNotEmpty() &&
+            val hasSig = bundle.optString("canonSigEd25519").isNotEmpty()
+            val ok = intelPub.isNotEmpty() && hasSig &&
                 AdShieldEngine.verifyCanonEd25519(bundle.toString(), intelPub)
-            if (!canonOk && !AdShieldEngine.verifySignature(bundle.toString(), secret)) return@runCatching false
-            AdShieldStore.saveBundle(ctx, bundle.toString())
+            if (!ok) return@runCatching false // keep last-known-good
+            AdShieldStore.mergeVerifiedDelta(ctx, bundle.toString())
             true
         }.getOrDefault(false)
     }

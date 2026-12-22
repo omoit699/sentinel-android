@@ -26,6 +26,20 @@ object AdShieldStore {
     fun savePolicy(ctx: Context, json: String) = prefs(ctx).edit().putString(KEY_POLICY, json).apply()
     fun saveBundle(ctx: Context, json: String) = prefs(ctx).edit().putString(KEY_BUNDLE, json).apply()
 
+    /** Merge a verified DELTA bundle into the last-known-good full set.
+     *  The backend's ?since= response contains only entries changed since
+     *  the supplied version — replacing the stored bundle would silently
+     *  drop every unchanged indicator. Merge semantics:
+     *   - `entries[]` upsert by domain (domain|category|expiresAt kept).
+     *   - `removed[]` (backend tombstones for revoked/expired indicators)
+     *     deletes matching domains.
+     *   - entries whose expiresAt already passed are dropped.
+     *   - version = max(previous, delta) so the next ?since= stays monotonic.
+     *  Caller MUST only invoke this after signature verification passes;
+     *  on any parse failure the previous bundle is left untouched. */
+    fun mergeVerifiedDelta(ctx: Context, deltaJson: String): Boolean =
+        IntelMerger.merge(bundleJson(ctx), deltaJson)?.let { saveBundle(ctx, it); true } ?: false
+
     fun bumpStats(ctx: Context, category: String) {
         val j = runCatching { JSONObject(statsJson(ctx)) }.getOrDefault(JSONObject())
         val total = j.optInt("blocked", 0) + 1

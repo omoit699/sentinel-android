@@ -20,14 +20,6 @@
         android:textSize="14sp" />
 
     <EditText
-        android:id="@+id/emailInput"
-        android:layout_width="match_parent"
-        android:layout_height="wrap_content"
-        android:layout_marginTop="16dp"
-        android:hint="Account email"
-        android:inputType="textEmailAddress" />
-
-    <EditText
         android:id="@+id/codeInput"
         android:layout_width="match_parent"
         android:layout_height="wrap_content"

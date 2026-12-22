@@ -22,11 +22,12 @@ class HeartbeatWorker(ctx: Context, params: WorkerParameters) : CoroutineWorker(
         val deviceId = SentinelStore.deviceId(applicationContext) ?: return Result.success()
         val payload = JSONObject()
             .put("deviceId", deviceId)
+            .put("agentToken", SentinelStore.agentToken(applicationContext) ?: "")
             .put("os", "android")
             .put("osVersion", android.os.Build.VERSION.RELEASE)
             .put("securityPatch", android.os.Build.VERSION.SECURITY_PATCH)
             .put("uptimeSec", android.os.SystemClock.elapsedRealtime() / 1000)
-            .put("vpnActive", false)
+            .put("vpnActive", SentinelStore.vpnActive(applicationContext))
             .put("timestamp", System.currentTimeMillis())
         SentinelStore.localBridgeToken(applicationContext)
             ?.let { payload.put("localBridgeToken", it) }

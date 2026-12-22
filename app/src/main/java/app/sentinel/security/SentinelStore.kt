@@ -17,6 +17,7 @@ object SentinelStore {
     private const val KEY_DNS_RESOLVER = "dns_resolver"
     private const val KEY_AGENT_TOKEN = "agent_token"      // agt_… (daemon re-login)
     private const val KEY_LOCAL_BRIDGE = "local_bridge_token"
+    private const val KEY_VPN_ACTIVE = "vpn_active"
 
     private fun prefs(ctx: Context): SharedPreferences {
         val key = MasterKey.Builder(ctx)
@@ -40,7 +41,7 @@ object SentinelStore {
     fun sessionJson(ctx: Context): String? = prefs(ctx).getString(KEY_SESSION, null)
     fun deviceId(ctx: Context): String? = prefs(ctx).getString(KEY_DEVICE_ID, null)
     fun apiBase(ctx: Context): String =
-        prefs(ctx).getString(KEY_API_BASE, null) ?: "https://api.ebakasi.app"
+        prefs(ctx).getString(KEY_API_BASE, null) ?: "https://ebakasi.onrender.com"
     fun dnsResolver(ctx: Context): String =
         prefs(ctx).getString(KEY_DNS_RESOLVER, null) ?: "1.1.1.1"
 
@@ -57,6 +58,14 @@ object SentinelStore {
     fun setLocalBridgeToken(ctx: Context, token: String?) {
         prefs(ctx).edit().putString(KEY_LOCAL_BRIDGE, token).apply()
     }
+
+    /** Whether OUR SentinelVpnService tunnel is currently established.
+     *  Written only by the service itself — never inferred from
+     *  ConnectivityManager (which cannot attribute VPN transport). */
+    fun setVpnActive(ctx: Context, active: Boolean) {
+        prefs(ctx).edit().putBoolean(KEY_VPN_ACTIVE, active).apply()
+    }
+    fun vpnActive(ctx: Context): Boolean = prefs(ctx).getBoolean(KEY_VPN_ACTIVE, false)
 
     fun clear(ctx: Context) {
         prefs(ctx).edit().clear().apply()
